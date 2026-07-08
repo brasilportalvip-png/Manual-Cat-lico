@@ -1,0 +1,540 @@
+import React, { useState } from "react";
+import { 
+  Users, 
+  TrendingUp, 
+  DollarSign, 
+  ShieldCheck, 
+  Settings, 
+  FileText, 
+  Check, 
+  X, 
+  Shield, 
+  BookOpen,
+  Calendar,
+  AlertCircle,
+  Sparkles,
+  RefreshCw,
+  Globe,
+  Key,
+  Info
+} from "lucide-react";
+import { AdminConfig, UserLog, BlogPost } from "../types";
+import SEOConfig from "./SEOConfig";
+
+interface AdminPanelProps {
+  config: AdminConfig;
+  onUpdateConfig: (newConfig: AdminConfig) => void;
+  userLogs: UserLog[];
+  isDarkMode: boolean;
+  draftArticles: BlogPost[];
+  onApproveArticle: (id: string) => void;
+  onRejectArticle: (id: string) => void;
+  onAddDraftArticle: (article: BlogPost) => void;
+}
+
+export default function AdminPanel({
+  config,
+  onUpdateConfig,
+  userLogs,
+  isDarkMode,
+  draftArticles,
+  onApproveArticle,
+  onRejectArticle,
+  onAddDraftArticle
+}: AdminPanelProps) {
+  
+  const [activeSubTab, setActiveSubTab] = useState<"dashboard" | "packages" | "blog" | "logs" | "seo">("dashboard");
+
+  // State for form controls
+  const [costPerQuestion, setCostPerQuestion] = useState(config.costPerQuestion.toString());
+  const [p50, setP50] = useState(config.package50Price.toString());
+  const [p100, setP100] = useState(config.package100Price.toString());
+  const [p200, setP200] = useState(config.package200Price.toString());
+
+  // Blog Inteligente Generator States
+  const [genTopic, setGenTopic] = useState("");
+  const [genCategory, setGenCategory] = useState<"Espiritualidade" | "Teologia" | "Liturgia" | "Santos">("Espiritualidade");
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
+
+  const handleGenerateArticle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!genTopic.trim()) return;
+    setIsGenerating(true);
+    setGenError(null);
+    try {
+      const res = await fetch("/api/generate-article", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ topic: genTopic, category: genCategory })
+      });
+      if (!res.ok) {
+        throw new Error("Erro na resposta do servidor de IA. Por favor, tente novamente.");
+      }
+      const data = await res.json();
+      onAddDraftArticle(data);
+      setGenTopic("");
+      alert("Artigo gerado pela IA com sucesso e adicionado como rascunho de moderação!");
+    } catch (err: any) {
+      setGenError(err.message || "Erro desconhecido ao gerar o artigo.");
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleSaveConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    onUpdateConfig({
+      costPerQuestion: parseInt(costPerQuestion) || 5,
+      package50Price: parseFloat(p50) || 12.90,
+      package100Price: parseFloat(p100) || 19.90,
+      package200Price: parseFloat(p200) || 29.90,
+      isAutoApprovalEnabled: config.isAutoApprovalEnabled,
+      seoTitleDefault: config.seoTitleDefault,
+      seoDescDefault: config.seoDescDefault
+    });
+    alert("Configurações do Manual Católico salvas e aplicadas globalmente com sucesso!");
+  };
+
+  // Mock Admin Dashboard Stats
+  const stats = [
+    { label: "Benfeitores Ativos", value: "1,248", change: "+12.4%", icon: Users, color: "text-blue-600 bg-blue-50" },
+    { label: "Vendas Mercado Pago (Mês)", value: "R$ 4,890.50", change: "+8.2%", icon: DollarSign, color: "text-emerald-600 bg-emerald-50" },
+    { label: "Diálogos IA Realizados", value: "18,452", change: "+24.1%", icon: TrendingUp, color: "text-indigo-600 bg-indigo-50" },
+    { label: "Ofertas Consumidas", value: "92,260", change: "+18.3%", icon: ShieldCheck, color: "text-amber-600 bg-amber-50" }
+  ];
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-6 animate-fade-in" id="admin-panel">
+      
+      {/* Title Bar */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-stone-900 text-white rounded-3xl p-6 border border-stone-800">
+        <div>
+          <h2 className="font-serif text-2xl font-bold flex items-center gap-2">
+            <Shield className="w-6 h-6 text-amber-500" /> Painel de Administração Apostólica
+          </h2>
+          <p className="text-xs text-stone-400 mt-0.5">Gestão de pacotes de ofertas, aprovação de artigos de IA, SEO e auditorias.</p>
+        </div>
+        
+        {/* Navigation subtabs */}
+        <div className="flex flex-wrap gap-1 bg-stone-800 p-1.5 rounded-xl text-xs font-semibold">
+          {[
+            { id: "dashboard", label: "Dashboard" },
+            { id: "packages", label: "Preços & Ofertas" },
+            { id: "blog", label: `Blog (${draftArticles.length})` },
+            { id: "logs", label: "Logs" },
+            { id: "seo", label: "SEO Cockpit" }
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveSubTab(tab.id as any)}
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                activeSubTab === tab.id 
+                  ? "bg-white text-stone-900 shadow-xs" 
+                  : "text-stone-400 hover:text-white"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* SUBTAB 1: DASHBOARD STATS */}
+      {activeSubTab === "dashboard" && (
+        <div className="space-y-6 animate-fade-in" id="admin-dashboard-pane">
+          {/* Key metrics grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {stats.map((metric, idx) => {
+              const Icon = metric.icon;
+              return (
+                <div key={idx} className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-5 shadow-xs flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold tracking-widest text-nature-muted block">{metric.label}</span>
+                    <span className="text-xl font-serif font-bold text-nature-heading block mt-1">{metric.value}</span>
+                    <span className="text-[10px] text-emerald-600 font-bold">{metric.change} do mês anterior</span>
+                  </div>
+                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${metric.color}`}>
+                    <Icon className="w-5 h-5" />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Activity graphs / visuals simulation */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            
+            {/* Left simulated chart */}
+            <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-6 shadow-xs lg:col-span-2 space-y-4">
+              <h3 className="font-serif text-sm font-bold text-nature-heading uppercase tracking-wider text-nature-muted">Estatísticas Financeiras de Benfeitores</h3>
+              
+              {/* Custom SVG line chart simulation */}
+              <div className="h-44 w-full flex items-end justify-between gap-1 pt-6" id="mock-financial-chart">
+                {[45, 60, 52, 70, 85, 98, 120, 110, 140, 135, 150, 180].map((val, idx) => (
+                  <div key={idx} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+                    <div 
+                      className="w-full bg-nature-primary/80 hover:bg-nature-primary rounded-t-sm transition-all duration-300 cursor-help"
+                      style={{ height: `${(val / 200) * 100}%` }}
+                      title={`R$ ${(val * 25).toFixed(2)}`}
+                    />
+                    <span className="text-[8px] font-mono font-bold text-nature-muted">
+                      {["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"][idx]}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Right system info list */}
+            <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-6 shadow-xs space-y-4">
+              <h3 className="font-serif text-sm font-bold text-nature-heading uppercase tracking-wider text-nature-muted">Estado do Ecossistema</h3>
+              
+              <div className="space-y-3 text-xs" id="system-info-list">
+                <div className="flex justify-between items-center py-2 border-b border-nature-border/40">
+                  <span className="font-medium text-nature-secondary">Banco de Dados (Firestore)</span>
+                  <span className="text-emerald-600 font-bold">● Ativo e Saudável</span>
+                </div>
+                <div className="flex justify-between items-center py-2 border-b border-nature-border/40">
+                  <span className="font-medium text-nature-secondary">Modelo IA (Gemini 3.5 Flash)</span>
+                  <span className="text-emerald-600 font-bold">● Conectado</span>
+                </div>
+                <div className="flex justify-between items-center py-2 border-b border-nature-border/40">
+                  <span className="font-medium text-nature-secondary">Webhook Mercado Pago</span>
+                  <span className="text-emerald-600 font-bold">● Pronto</span>
+                </div>
+                <div className="flex justify-between items-center py-2">
+                  <span className="font-medium text-nature-secondary">Versão da Plataforma</span>
+                  <span className="font-mono text-nature-muted font-bold">v2.4.0-consagrado</span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 2: CONFIG RATES & PACKAGES */}
+      {activeSubTab === "packages" && (
+        <form onSubmit={handleSaveConfig} className="bg-white dark:bg-stone-900 border border-nature-border rounded-3xl p-6 shadow-xs space-y-6 animate-fade-in" id="admin-packages-pane">
+          <div>
+            <h3 className="font-serif text-lg font-bold text-nature-heading">Preços, Ofertas e Parâmetros Doutrinários</h3>
+            <p className="text-xs text-nature-secondary">Defina os valores dos pacotes de ofertas e o custo de ofertas consumidas por diálogo com o Irmão Teófilo.</p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+            
+            {/* AI cost inputs */}
+            <div className="space-y-4">
+              <span className="text-[10px] font-bold text-nature-muted uppercase block border-b border-nature-border pb-1">IA Parâmetros</span>
+              
+              <div className="space-y-1.5">
+                <label className="font-semibold text-nature-secondary block">Consumo de Ofertas por Pergunta:</label>
+                <div className="flex items-center gap-2">
+                  <input 
+                    type="number" 
+                    value={costPerQuestion}
+                    onChange={(e) => setCostPerQuestion(e.target.value)}
+                    className="w-24 p-2 border border-nature-border rounded-xl outline-none focus:border-nature-primary font-mono text-center bg-nature-bg/30"
+                  />
+                  <span className="text-nature-secondary">Ofertas por resposta do Irmão Teófilo</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Pricing packages inputs */}
+            <div className="space-y-4">
+              <span className="text-[10px] font-bold text-nature-muted uppercase block border-b border-nature-border pb-1">Pacotes do Mercado Pago (BRL)</span>
+              
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <label className="font-semibold text-nature-secondary">Pacote Básico (50 Ofertas):</label>
+                  <div className="flex items-center gap-1">
+                    <span className="text-nature-muted">R$</span>
+                    <input 
+                      type="number" 
+                      step="0.01" 
+                      value={p50}
+                      onChange={(e) => setP50(e.target.value)}
+                      className="w-24 p-2 border border-nature-border rounded-xl outline-none focus:border-nature-primary font-mono text-center bg-nature-bg/30"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <label className="font-semibold text-nature-secondary">Pacote Devoto (100 Ofertas):</label>
+                  <div className="flex items-center gap-1">
+                    <span className="text-nature-muted">R$</span>
+                    <input 
+                      type="number" 
+                      step="0.01" 
+                      value={p100}
+                      onChange={(e) => setP100(e.target.value)}
+                      className="w-24 p-2 border border-nature-border rounded-xl outline-none focus:border-nature-primary font-mono text-center bg-nature-bg/30"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <label className="font-semibold text-nature-secondary">Pacote Teólogo (200 Ofertas):</label>
+                  <div className="flex items-center gap-1">
+                    <span className="text-nature-muted">R$</span>
+                    <input 
+                      type="number" 
+                      step="0.01" 
+                      value={p200}
+                      onChange={(e) => setP200(e.target.value)}
+                      className="w-24 p-2 border border-nature-border rounded-xl outline-none focus:border-nature-primary font-mono text-center bg-nature-bg/30"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          <div className="pt-4 border-t border-nature-border flex justify-end">
+            <button
+              type="submit"
+              className="py-2.5 px-6 bg-nature-primary hover:bg-nature-heading text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer"
+            >
+              Salvar Alterações Globais
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* SUBTAB 3: BLOG APPROVAL QUEUE */}
+      {activeSubTab === "blog" && (
+        <div className="space-y-6 animate-fade-in" id="admin-blog-pane">
+          
+          {/* AI Blog Article Generator Form */}
+          <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-3xl p-6 shadow-xs space-y-4">
+            <div className="flex items-center gap-2 text-nature-primary">
+              <Sparkles className="w-5 h-5 text-amber-500 animate-pulse" />
+              <h3 className="font-serif text-lg font-bold text-nature-heading">Blog Inteligente — Gerador de Artigos Otimizados via IA</h3>
+            </div>
+            <p className="text-xs text-nature-secondary leading-relaxed">
+              Escreva um tema ou palavra-chave principal abaixo. A inteligência do Irmão Teófilo irá pesquisar as fontes tradicionais (Magistério, Catecismo e Tradição) para redigir um artigo completo estruturado em H2/H3, com sugestões de imagens, tags Schema.org e análise Yoast SEO automática.
+            </p>
+
+            <form onSubmit={handleGenerateArticle} className="space-y-3 pt-2 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="md:col-span-2 space-y-1">
+                  <label className="font-semibold text-nature-secondary block">Tema ou Assunto do Artigo:</label>
+                  <input 
+                    type="text" 
+                    value={genTopic}
+                    onChange={(e) => setGenTopic(e.target.value)}
+                    placeholder="Ex: A Teologia da Eucaristia em São Tomás de Aquino, O Dogma da Imaculada Conceição..."
+                    className="w-full p-2.5 border border-nature-border rounded-xl outline-none focus:border-nature-primary bg-nature-bg/30"
+                    disabled={isGenerating}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-semibold text-nature-secondary block">Categoria Canônica:</label>
+                  <select
+                    value={genCategory}
+                    onChange={(e) => setGenCategory(e.target.value as any)}
+                    className="w-full p-2.5 border border-nature-border rounded-xl outline-none focus:border-nature-primary bg-nature-bg/30"
+                    disabled={isGenerating}
+                  >
+                    <option value="Espiritualidade">Espiritualidade</option>
+                    <option value="Teologia">Teologia</option>
+                    <option value="Liturgia">Liturgia</option>
+                    <option value="Santos">Santos</option>
+                  </select>
+                </div>
+              </div>
+
+              {genError && (
+                <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs flex items-center gap-2 border border-red-100">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{genError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="submit"
+                  disabled={isGenerating || !genTopic.trim()}
+                  className="py-2.5 px-6 bg-amber-600 hover:bg-amber-700 disabled:bg-stone-300 disabled:text-stone-500 text-white text-xs font-bold rounded-xl transition-all shadow-xs flex items-center gap-2 cursor-pointer"
+                >
+                  {isGenerating ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      Redigindo Artigo e Analisando SEO...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      Gerar Artigo de Formação
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Draft Approval List */}
+          <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-3xl p-6 shadow-xs space-y-6">
+            <div>
+              <h3 className="font-serif text-lg font-bold text-nature-heading">Fila de Aprovação e Publicação</h3>
+              <p className="text-xs text-nature-secondary">Abaixo estão os rascunhos gerados. Revise o conteúdo teológico e as configurações de SEO antes de publicá-los no apostolado.</p>
+            </div>
+
+            {draftArticles.length > 0 ? (
+              <div className="space-y-6" id="draft-articles-list">
+                {draftArticles.map((article) => (
+                  <div key={article.id} className="p-5 border border-nature-border rounded-2xl space-y-4 bg-nature-bg/10 dark:bg-stone-850/10">
+                    <div className="flex justify-between items-start gap-4 flex-col sm:flex-row border-b border-nature-border/60 pb-3">
+                      <div>
+                        <span className="px-2.5 py-0.5 bg-nature-accent text-nature-primary rounded-full text-[9px] font-bold uppercase">
+                          {article.category}
+                        </span>
+                        <h4 className="font-serif text-base font-bold text-nature-heading mt-1">{article.title}</h4>
+                        <p className="text-xs text-nature-muted mt-0.5">Sugestão de Autor: {article.author} • {article.readTime} • Data: {article.date}</p>
+                      </div>
+                      
+                      <div className="flex gap-2 shrink-0">
+                        <button 
+                          onClick={() => onApproveArticle(article.id)}
+                          className="p-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                          title="Aprovar e Publicar"
+                        >
+                          <Check className="w-3.5 h-3.5" /> Publicar Artigo
+                        </button>
+                        <button 
+                          onClick={() => onRejectArticle(article.id)}
+                          className="p-2 px-3 bg-red-50 hover:bg-red-100 text-red-700 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          title="Rejeitar Rascunho"
+                        >
+                          <X className="w-3.5 h-3.5" /> Rejeitar
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 text-xs">
+                      <p className="text-nature-secondary leading-relaxed border-l-2 border-nature-primary/30 pl-3">
+                        <strong>Resumo do Artigo:</strong> {article.summary}
+                      </p>
+
+                      {/* SEO Cockpit Panel */}
+                      <div className="bg-stone-50 dark:bg-stone-950 border border-nature-border/60 rounded-xl p-4 space-y-3">
+                        <div className="flex items-center justify-between border-b border-nature-border/40 pb-2">
+                          <span className="font-serif font-bold text-nature-heading flex items-center gap-1">
+                            <Globe className="w-4 h-4 text-nature-primary" /> Cockpit Yoast SEO & Schema.org
+                          </span>
+                          <div className="flex gap-2 text-[10px]">
+                            <span className="flex items-center gap-1 font-bold">
+                              Legibilidade: 
+                              <span className="w-2.5 h-2.5 bg-emerald-500 rounded-full inline-block" title="Excelente" />
+                              <span className="text-emerald-600">Excelente</span>
+                            </span>
+                            <span className="flex items-center gap-1 font-bold">
+                              SEO: 
+                              <span className="w-2.5 h-2.5 bg-emerald-500 rounded-full inline-block" title="Excelente" />
+                              <span className="text-emerald-600">Excelente</span>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[11px] leading-relaxed">
+                          <div className="space-y-1.5">
+                            <p className="text-nature-secondary"><strong className="text-nature-heading flex items-center gap-1"><Key className="w-3 h-3 text-amber-600" /> Palavra-chave principal:</strong> {article.primaryKeyword || "Não definida"}</p>
+                            <p className="text-nature-secondary"><strong>Palavras-chave secundárias:</strong> {article.secondaryKeywords?.join(", ") || "Nenhuma"}</p>
+                            <p className="text-nature-secondary"><strong>Meta descrição:</strong> {article.metaDescription || article.summary}</p>
+                            <p className="text-nature-secondary"><strong>Sugestão visual de Imagem:</strong> {article.imageSuggestions || "Uma imagem clássica sacra"}</p>
+                          </div>
+
+                          <div className="bg-white dark:bg-stone-900 border border-nature-border/40 rounded-lg p-2.5 space-y-1">
+                            <span className="text-[10px] uppercase font-bold text-nature-muted block border-b border-nature-border/20 pb-0.5">Pontos de Otimização Yoast</span>
+                            <ul className="space-y-1 text-[10px] text-nature-secondary list-disc pl-3">
+                              {article.seoScore?.notes.map((note, idx) => (
+                                <li key={idx}>{note}</li>
+                              )) || (
+                                <>
+                                  <li>Palavra-chave inclusa no Título.</li>
+                                  <li>Parágrafos curtos facilitando o Core Web Vitals.</li>
+                                  <li>Semântica H2, H3 para excelente escaneabilidade.</li>
+                                </>
+                              )}
+                            </ul>
+                          </div>
+                        </div>
+
+                        {/* Schema.org markup box */}
+                        {article.schemaMarkup && (
+                          <details className="text-[10px] text-nature-secondary">
+                            <summary className="font-semibold text-nature-primary cursor-pointer hover:underline">Ver Código Estruturado Schema.org (JSON-LD)</summary>
+                            <pre className="mt-2 p-2.5 bg-stone-900 text-stone-200 rounded-lg font-mono overflow-x-auto text-[9px] max-h-32">
+                              {article.schemaMarkup}
+                            </pre>
+                          </details>
+                        )}
+                      </div>
+
+                      {/* Content details */}
+                      <details className="text-xs text-nature-secondary cursor-pointer">
+                        <summary className="font-semibold text-nature-primary hover:underline">Visualizar conteúdo completo do artigo (Markdown)</summary>
+                        <div className="mt-2.5 p-4 bg-white dark:bg-stone-900 border border-nature-border rounded-xl whitespace-pre-wrap max-h-80 overflow-y-auto font-sans leading-relaxed text-[11px] text-nature-text dark:text-stone-200">
+                          {article.content}
+                        </div>
+                      </details>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="p-12 border border-dashed border-nature-border rounded-2xl text-center">
+                <FileText className="w-10 h-10 text-nature-muted mx-auto mb-2" />
+                <p className="text-xs text-nature-secondary italic">Não existem artigos ou rascunhos de IA na fila de moderação de hoje.</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 4: USER AUDIT LOGS */}
+      {activeSubTab === "logs" && (
+        <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-3xl p-6 shadow-xs space-y-4 animate-fade-in" id="admin-logs-pane">
+          <div>
+            <h3 className="font-serif text-lg font-bold text-nature-heading">Logs e Registro de Auditoria do Sistema</h3>
+            <p className="text-xs text-nature-secondary">Acompanhe as transações do Mercado Pago, consumo de IA e atividade de logins em tempo real.</p>
+          </div>
+
+          <div className="border border-nature-border rounded-2xl overflow-hidden text-xs">
+            <div className="bg-nature-sidebar dark:bg-stone-850 p-3 grid grid-cols-3 font-bold text-nature-heading border-b border-nature-border">
+              <span>Carimbo de Data/Hora</span>
+              <span>Atividade Realizada</span>
+              <span className="text-right">Ação / Ofertas</span>
+            </div>
+            
+            <div className="divide-y divide-nature-border/40 max-h-96 overflow-y-auto" id="admin-audit-logs">
+              {userLogs.map((log) => (
+                <div key={log.id} className="p-3 grid grid-cols-3 text-nature-secondary">
+                  <span className="font-mono text-[10px]">{log.timestamp}</span>
+                  <span className="font-medium text-nature-heading">{log.description}</span>
+                  <span className={`text-right font-mono font-bold ${
+                    log.type === "compra_ofertas" || log.type === "doacao" ? "text-emerald-600" : "text-nature-muted"
+                  }`}>
+                    {log.amount ? `${log.amount} Ofertas` : "Ação de Sistema"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 5: SEO COCKPIT (Reusable embedded component) */}
+      {activeSubTab === "seo" && (
+        <SEOConfig isDarkMode={isDarkMode} />
+      )}
+
+    </div>
+  );
+}

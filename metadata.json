@@ -1,0 +1,6 @@
+{
+  "name": "Manual Católico – Irmão Teófilo",
+  "description": "Uma plataforma católica completa de apoio, estudo e orientação espiritual inteligente guiada pelo Irmão Teófilo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
