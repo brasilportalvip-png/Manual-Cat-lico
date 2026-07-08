@@ -28,11 +28,37 @@ function getGeminiClient(): GoogleGenAI {
 }
 
 
-// Robust Retry Utility with Exponential Backoff
+// Simple In-Memory Cache to preserve quota
+const apiCache = new Map<string, any>();
+
+// Global Rate Limit Cooldown State (5 minutes)
+let geminiCooldownUntil = 0;
+
+function isGeminiCooldownActive(): boolean {
+  return Date.now() < geminiCooldownUntil;
+}
+
+function activateGeminiCooldown() {
+  console.warn("[Gemini API] Activating 5-minute cooldown for all Gemini calls due to 429 quota/rate limit error.");
+  geminiCooldownUntil = Date.now() + 5 * 60 * 1000; // 5 minutes cooldown
+}
+
+// Robust Retry Utility with Exponential Backoff and rate limit cooldown detection
 async function callWithRetry<T>(fn: () => Promise<T>, retries = 3, delay = 600): Promise<T> {
+  if (isGeminiCooldownActive()) {
+    throw new Error("Gemini API is currently on rate limit/quota cooldown. Skipping API call to preserve resources.");
+  }
   try {
     return await fn();
   } catch (error: any) {
+    const errorStr = JSON.stringify(error).toLowerCase() + (error.message || "").toLowerCase();
+    const isRateLimited = errorStr.includes("429") || errorStr.includes("resource_exhausted") || errorStr.includes("quota");
+
+    if (isRateLimited) {
+      activateGeminiCooldown();
+      throw error; // Immediately fail and trigger the fallback; do not waste more quota retrying
+    }
+
     if (retries > 0) {
       console.warn(`[Gemini API] Falha na chamada da IA: ${error.message || error}. Tentando novamente em ${delay}ms... (${retries} tentativas restantes)`);
       await new Promise((resolve) => setTimeout(resolve, delay));
@@ -545,6 +571,13 @@ Que a paz de Nosso Senhor Jesus Cristo permaneça com você hoje e sempre!
   app.post("/api/santo-do-dia", async (req, res) => {
     const { date } = req.body; // e.g. "2026-07-08"
     const dateObj = date ? new Date(date) : new Date();
+    const cacheKey = `santo-${dateObj.toISOString().split("T")[0]}`;
+
+    if (apiCache.has(cacheKey)) {
+      console.log(`[Cache] Serving Santo do Dia for key: ${cacheKey}`);
+      res.json(apiCache.get(cacheKey));
+      return;
+    }
 
     try {
       // We will prompt Gemini to generate structured info for that date's saint
@@ -574,6 +607,7 @@ Gere um JSON puro e válido, sem marcações markdown extra de código no texto 
 
       const contentText = response.text || "{}";
       const data = JSON.parse(contentText.trim());
+      apiCache.set(cacheKey, data);
       res.json(data);
     } catch (error: any) {
       console.error("Erro ao obter Santo do Dia (ativando fallback):", error);
@@ -587,6 +621,13 @@ Gere um JSON puro e válido, sem marcações markdown extra de código no texto 
   app.post("/api/liturgia", async (req, res) => {
     const { date } = req.body;
     const dateObj = date ? new Date(date) : new Date();
+    const cacheKey = `liturgia-${dateObj.toISOString().split("T")[0]}`;
+
+    if (apiCache.has(cacheKey)) {
+      console.log(`[Cache] Serving Liturgia Diária for key: ${cacheKey}`);
+      res.json(apiCache.get(cacheKey));
+      return;
+    }
 
     try {
       const prompt = `Gere a estrutura da Liturgia Diária Católica para o dia: ${dateObj.toLocaleDateString('pt-BR')}.
@@ -626,6 +667,7 @@ Gere um JSON puro e válido.`;
 
       const contentText = response.text || "{}";
       const data = JSON.parse(contentText.trim());
+      apiCache.set(cacheKey, data);
       res.json(data);
     } catch (error: any) {
       console.error("Erro ao obter Liturgia do Dia (ativando fallback):", error);
@@ -638,8 +680,17 @@ Gere um JSON puro e válido.`;
   // 4. Guia de Estudos e Perguntas Sugeridas do Catecismo / Bíblia
   app.post("/api/estudo-sugestao", async (req, res) => {
     const { topic } = req.body; // e.g. "Sacramentos", "Fé", "Mariologia"
+    const topicStr = (topic || "Geral").trim();
+    const cacheKey = `estudo-${topicStr.toLowerCase()}`;
+
+    if (apiCache.has(cacheKey)) {
+      console.log(`[Cache] Serving Guia de Estudos for key: ${cacheKey}`);
+      res.json(apiCache.get(cacheKey));
+      return;
+    }
+
     try {
-      const prompt = `Gere um guia de estudo católico sobre o tema: "${topic}".
+      const prompt = `Gere um guia de estudo católico sobre o tema: "${topicStr}".
 Retorne em formato JSON contendo os seguintes campos exatamente:
 {
   "introducao": "Uma introdução sólida de 1 parágrafo com as visões católicas tradicionais.",
@@ -677,11 +728,12 @@ Gere um JSON puro e válido.`;
 
       const contentText = response.text || "{}";
       const data = JSON.parse(contentText.trim());
+      apiCache.set(cacheKey, data);
       res.json(data);
     } catch (error: any) {
       console.error("Erro ao gerar guia de estudo (ativando fallback):", error);
       // Gracefully switch to beautiful, rich offline fallback study guide
-      const fallbackData = getFallbackEstudo(topic);
+      const fallbackData = getFallbackEstudo(topicStr);
       res.json(fallbackData);
     }
   });
@@ -691,6 +743,13 @@ Gere um JSON puro e válido.`;
     const { topic, category } = req.body;
     const topicToUse = topic || "Espiritualidade Católica";
     const categoryToUse = category || "Espiritualidade";
+    const cacheKey = `article-${categoryToUse.toLowerCase().trim()}-${topicToUse.toLowerCase().trim()}`;
+
+    if (apiCache.has(cacheKey)) {
+      console.log(`[Cache] Serving Article for key: ${cacheKey}`);
+      res.json(apiCache.get(cacheKey));
+      return;
+    }
 
     try {
       const prompt = `Gere um artigo de formação católica extremamente completo, profundo, inspirador e altamente otimizado para SEO sobre o tema: "${topicToUse}", na categoria: "${categoryToUse}".
@@ -743,6 +802,7 @@ Certifique-se de que o JSON seja estritamente válido e retorne apenas o JSON, s
 
       const contentText = response.text || "{}";
       const data = JSON.parse(contentText.trim());
+      apiCache.set(cacheKey, data);
       res.json(data);
     } catch (error: any) {
       console.error("Erro ao gerar artigo inteligente (ativando fallback):", error);
