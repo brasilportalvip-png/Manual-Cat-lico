@@ -28,39 +28,153 @@ import AdminPanel from "./components/AdminPanel";
 import { TRADITIONAL_PRAYERS } from "./data/prayers";
 import { BLOG_POSTS } from "./data/blog";
 import { Saint, Liturgy, StudyGuide, TraditionalPrayer, BlogPost, AdminConfig, UserLog } from "./types";
+import { onAuthStateChanged, signOut, User as FirebaseUser } from "firebase/auth";
+import { auth } from "./firebase";
+import AuthModal from "./components/AuthModal";
+
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>("home");
   const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
   const [chatPrompt, setChatPrompt] = useState<string>("");
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+const [userProfile, setUserProfile] = useState<any>(null);
+const [authChecked, setAuthChecked] = useState(false);
+const [showAuthModal, setShowAuthModal] = useState(false);
+
+useEffect(() => {
+  const unsubscribe = onAuthStateChanged(auth, async (user) => {
+setFirebaseUser(user);
+    setAuthChecked(true);
+    setShowAuthModal(!user);
+
+    if (!user) {
+      setUserProfile(null);
+      return;
+    }
+
+    try {
+      const idToken = await user.getIdToken();
+
+      const response = await fetch("/api/users/me", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error("Erro ao carregar perfil do usuário:", errorText);
+        setUserProfile(null);
+        return;
+      }
+
+      const data = await response.json();
+      setUserProfile(data.user);
+    } catch (error) {
+      console.error("Erro ao buscar perfil do usuário:", error);
+      setUserProfile(null);
+    }
+  });
+
+  return () => unsubscribe();
+}, []);
+
+
+
+
+
+
+useEffect(() => {
+  const paymentStatus = new URLSearchParams(window.location.search).get(
+    "payment"
+  );
+
+  if (paymentStatus !== "success" || !firebaseUser) {
+    return;
+  }
+
+  let cancelled = false;
+
+  const refreshProfileAfterPayment = async () => {
+    for (let attempt = 1; attempt <= 6; attempt += 1) {
+      if (cancelled) {
+        return;
+      }
+
+      try {
+        const idToken = await firebaseUser.getIdToken(true);
+
+        const response = await fetch("/api/users/me", {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+          },
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+
+          if (!cancelled) {
+            setUserProfile(data.user);
+          }
+        }
+      } catch (error) {
+        console.error(
+          "Erro ao atualizar perfil após pagamento:",
+          error
+        );
+      }
+
+      if (attempt < 6) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    }
+
+    if (!cancelled) {
+      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState({}, document.title, cleanUrl);
+    }
+  };
+
+  refreshProfileAfterPayment();
+
+  return () => {
+    cancelled = true;
+  };
+}, [firebaseUser]);
+
+
+
+
+
+
+
+useEffect(() => {
+  const firestoreCredits = Number(userProfile?.credits ?? 0);
+  setOffers(firestoreCredits);
+}, [userProfile?.credits]);
+
+
 
   // System states (Durable Local Storage Sync)
-  const [offers, setOffers] = useState<number>(() => {
-    const saved = localStorage.getItem("teofilo_offers");
-    return saved ? parseInt(saved) : 150;
-  });
+  const [offers, setOffers] = useState<number>(0);
 
   const [favorites, setFavorites] = useState<TraditionalPrayer[]>(() => {
     const saved = localStorage.getItem("teofilo_favorites");
     return saved ? JSON.parse(saved) : [];
   });
 
-  const [userLogs, setUserLogs] = useState<UserLog[]>(() => {
-    const saved = localStorage.getItem("teofilo_logs");
-    if (saved) return JSON.parse(saved);
-    return [
-      { id: "1", timestamp: new Date().toLocaleTimeString("pt-BR"), type: "compra_ofertas", amount: 150, description: "Bônus de Boas-vindas: 150 ofertas creditadas" },
-      { id: "2", timestamp: new Date().toLocaleTimeString("pt-BR"), type: "sistema", description: "Login como Devoto Católico Ordinário realizado" }
-    ];
-  });
+ const [userLogs, setUserLogs] = useState<UserLog[]>([]);
 
   const [config, setConfig] = useState<AdminConfig>(() => {
     const saved = localStorage.getItem("teofilo_config");
     return saved ? JSON.parse(saved) : {
       costPerQuestion: 5,
-      package50Price: 12.90,
-      package100Price: 19.90,
-      package200Price: 29.90,
+      package50Price: 49,
+package100Price: 120,
+package200Price: 120,
       isAutoApprovalEnabled: false,
       seoTitleDefault: "Manual Católico - Orações, Liturgia e Inteligência Artificial",
       seoDescDefault: "Consulte a Bíblia, Catecismo e converse com o Irmão Teófilo."
@@ -96,17 +210,13 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
   });
 
   // Local storage persistence side-effects
-  useEffect(() => {
-    localStorage.setItem("teofilo_offers", offers.toString());
-  }, [offers]);
+  
 
   useEffect(() => {
     localStorage.setItem("teofilo_favorites", JSON.stringify(favorites));
   }, [favorites]);
 
-  useEffect(() => {
-    localStorage.setItem("teofilo_logs", JSON.stringify(userLogs));
-  }, [userLogs]);
+  
 
   useEffect(() => {
     localStorage.setItem("teofilo_config", JSON.stringify(config));
@@ -124,19 +234,11 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
     setUserLogs(prev => [newLog, ...prev]);
   };
 
-  const handleBuyOffers = (qty: number, cost: number) => {
-    setOffers(prev => prev + qty);
-    addLog("compra_ofertas", `Adquiriu ${qty} Ofertas via Mercado Pago`, qty);
-  };
+  
 
-  const handleConsumeOffer = () => {
-    if (offers >= config.costPerQuestion) {
-      setOffers(prev => prev - config.costPerQuestion);
-      addLog("pergunta_ia", `Consulta doutrinária ao Irmão Teófilo`, config.costPerQuestion);
-      return true;
-    }
-    return false;
-  };
+  
+
+
 
   const handleDonate = (amount: number) => {
     addLog("doacao", `Doação de caridade no valor de R$ ${amount.toFixed(2)} recebida pelo apostolado`, undefined);
@@ -377,25 +479,55 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
 
   return (
     <div className={`min-h-screen flex ${isDarkMode ? "bg-stone-950 text-stone-200" : "bg-nature-bg text-nature-text"}`} id="app-container">
-      
+     {authChecked && showAuthModal && (
+  <AuthModal onClose={() => setShowAuthModal(false)} />
+)} 
       {/* Sidebar Navigation */}
       <aside className={`w-80 border-r flex flex-col justify-between shrink-0 hidden md:flex ${isDarkMode ? "bg-stone-900 border-stone-800" : "bg-nature-sidebar border-nature-border"}`} id="app-sidebar">
         <div className="p-6">
           
-          {/* Logo / Brand Header */}
-          <div className="flex items-center gap-3 mb-8" id="sidebar-brand">
-            <div className={`w-10 h-10 rounded-full flex items-center justify-center text-white font-serif italic text-xl shadow-sm ${isDarkMode ? "bg-stone-700" : "bg-nature-primary"}`}>
-              †
-            </div>
-            <div>
-              <h1 className={`text-lg font-serif font-bold tracking-tight leading-none ${isDarkMode ? "text-stone-100" : "text-nature-heading"}`}>
-                Manual Católico
-              </h1>
-              <span className={`text-[10px] uppercase tracking-widest font-bold ${isDarkMode ? "text-stone-400" : "text-nature-muted"}`}>
-                Irmão Teófilo
-              </span>
-            </div>
-          </div>
+          
+
+
+
+{/* Logo / Brand Header */}
+<div className="mb-8 text-center" id="sidebar-brand">
+
+  <img
+    src="/images/irmao-teofilo.png"
+    alt="Irmão Teófilo"
+    className="mx-auto w-28 h-28 rounded-full object-cover border-4 border-amber-500 shadow-xl"
+  />
+
+  <h1
+    className={`mt-4 text-xl font-serif font-bold ${
+      isDarkMode ? "text-stone-100" : "text-nature-heading"
+    }`}
+  >
+    Manual Católico
+  </h1>
+
+  <p
+    className={`text-sm font-semibold ${
+      isDarkMode ? "text-amber-400" : "text-amber-700"
+    }`}
+  >
+    Irmão Teófilo
+  </p>
+
+  <p
+    className={`text-xs mt-1 ${
+      isDarkMode ? "text-stone-400" : "text-nature-muted"
+    }`}
+  >
+    Servo da Verdade e da Tradição
+  </p>
+
+</div>
+
+
+
+
 
           {/* Navigation Links */}
           <nav className="space-y-1 overflow-y-auto max-h-[60vh] pr-1" id="sidebar-nav">
@@ -520,18 +652,35 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
               Perfil & Ofertas
             </button>
 
-            <button 
-              onClick={() => { setActiveTab("admin"); setSelectedPrayer(null); setSelectedBlogPost(null); }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-                activeTab === "admin" 
-                  ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
-                  : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
-              }`}
-              id="nav-admin-btn"
-            >
-              <Shield className="w-4 h-4 shrink-0 text-amber-600" />
-              Painel Admin
-            </button>
+
+
+{userProfile?.role === "admin" && (
+  <button
+    onClick={() => {
+      setActiveTab("admin");
+      setSelectedPrayer(null);
+      setSelectedBlogPost(null);
+    }}
+    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
+      activeTab === "admin"
+        ? isDarkMode
+          ? "bg-stone-800 text-white shadow-xs border border-stone-700"
+          : "bg-white text-nature-primary shadow-xs border border-nature-border"
+        : isDarkMode
+          ? "text-stone-400 hover:bg-stone-800/50"
+          : "text-nature-secondary hover:bg-[#EAE5D8]"
+    }`}
+    id="nav-admin-btn"
+  >
+    <Shield className="w-4 h-4 shrink-0 text-amber-600" />
+    Painel Admin
+  </button>
+)}
+
+
+
+
+           
           </nav>
 
         </div>
@@ -605,13 +754,28 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
             <div className="items-center gap-2 hidden sm:flex" id="server-status">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
               <span className={`text-[10px] font-bold uppercase tracking-widest ${isDarkMode ? "text-stone-400" : "text-nature-secondary"}`}>
-                Servidor Consagrado Online
+                O Amor de Cristo nos Uniu!
               </span>
             </div>
           </div>
 
           {/* Right items: Current Date & Theme Toggle */}
           <div className="flex items-center gap-4" id="header-actions">
+
+{firebaseUser && (
+  <button
+    onClick={() => signOut(auth)}
+    className={`rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${
+      isDarkMode
+        ? "bg-stone-800 border-stone-700 text-stone-200 hover:bg-stone-700"
+        : "bg-stone-50 border-nature-border text-nature-primary hover:bg-[#EAE5D8]"
+    }`}
+  >
+    Sair
+  </button>
+)}
+
+
             <span className={`text-xs font-medium hidden lg:inline-block ${isDarkMode ? "text-stone-400" : "text-nature-secondary"}`}>
               {new Date().toLocaleDateString("pt-BR", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
             </span>
@@ -659,12 +823,14 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
           {/* TAB 1: CONVERSA / CHAT */}
           {activeTab === "chat" && (
             <div className="h-full" id="chat-tab-pane">
-              <TeofiloChat 
-                initialPrompt={chatPrompt} 
-                offers={offers}
-                onConsumeOffer={handleConsumeOffer}
-                costPerQuestion={config.costPerQuestion}
-              />
+              
+
+<TeofiloChat
+  initialPrompt={chatPrompt}
+/>
+
+
+
             </div>
           )}
 
@@ -676,31 +842,37 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
             />
           )}
 
-          {/* TAB: PERFIL / COMPRA DE OFERTAS */}
-          {activeTab === "profile" && (
-            <UserProfile 
-              isDarkMode={isDarkMode}
-              setIsDarkMode={setIsDarkMode}
-              offers={offers}
-              onBuyOffers={handleBuyOffers}
-              favorites={favorites}
-              onRemoveFavorite={handleRemoveFavorite}
-              userLogs={userLogs}
-              isPremium={offers >= 200}
-              onNavigateToTab={(tab, arg) => {
-                if (tab === "estudos" && arg) {
-                  handleStudyTopicChange(arg);
-                } else if (tab === "oracoes" && arg) {
-                  setSelectedPrayerCategory(arg);
-                }
-                setActiveTab(tab);
-              }}
-              config={config}
-            />
-          )}
+          
+
+{/* TAB: PERFIL / COMPRA DE OFERTAS */}
+{activeTab === "profile" && (
+  <UserProfile
+    isDarkMode={isDarkMode}
+    setIsDarkMode={setIsDarkMode}
+    
+    
+    favorites={favorites}
+    onRemoveFavorite={handleRemoveFavorite}
+    userLogs={userLogs}
+    isPremium={offers >= 200}
+    userProfile={userProfile}
+    onNavigateToTab={(tab, arg) => {
+      if (tab === "estudos" && arg) {
+        handleStudyTopicChange(arg);
+      } else if (tab === "oracoes" && arg) {
+        setSelectedPrayerCategory(arg);
+      }
+
+      setActiveTab(tab);
+    }}
+    config={config}
+  />
+)}
+
+
 
           {/* TAB: ADMIN PANEL */}
-          {activeTab === "admin" && (
+          {activeTab === "admin" && userProfile?.role === "admin" && (
             <AdminPanel 
               config={config}
               onUpdateConfig={setConfig}

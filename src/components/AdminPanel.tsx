@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { 
   Users, 
   TrendingUp, 
@@ -16,10 +16,51 @@ import {
   RefreshCw,
   Globe,
   Key,
-  Info
+  Info,
+  Search,
+  UserCog,
+  Ban,
+  Unlock
 } from "lucide-react";
 import { AdminConfig, UserLog, BlogPost } from "../types";
 import SEOConfig from "./SEOConfig";
+import { getAuth } from "firebase/auth";
+
+
+interface AdminUser {
+  id: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  role: string;
+  plan: string;
+  credits: number;
+  disabled: boolean;
+  promotionalCreditsBlocked: boolean;
+  createdAt: string | null;
+}
+
+
+
+
+
+
+interface AdminStats {
+  totalUsers: number;
+  activeUsers: number;
+  blockedUsers: number;
+  usersCreatedToday: number;
+  totalCredits: number;
+  totalCreditsSold: number;
+  monthlyRevenue: number;
+  totalRevenue: number;
+}
+
+
+
+
+
+
 
 interface AdminPanelProps {
   config: AdminConfig;
@@ -43,9 +84,169 @@ export default function AdminPanel({
   onAddDraftArticle
 }: AdminPanelProps) {
   
-  const [activeSubTab, setActiveSubTab] = useState<"dashboard" | "packages" | "blog" | "logs" | "seo">("dashboard");
+  const [activeSubTab, setActiveSubTab] = useState<"dashboard" | "users" | "packages" | "blog" | "logs" | "seo">("dashboard");
 
-  // State for form controls
+
+
+  // Gestão de usuários reais do Firestore
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [userSearch, setUserSearch] = useState("");
+  const [isLoadingUsers, setIsLoadingUsers] = useState(false);
+  const [usersError, setUsersError] = useState<string | null>(null);
+
+
+
+const [adminStats, setAdminStats] = useState<AdminStats | null>(null);
+const [isLoadingStats, setIsLoadingStats] = useState(false);
+const [statsError, setStatsError] = useState<string | null>(null);
+
+
+
+  const loadAdminUsers = async () => {
+    setIsLoadingUsers(true);
+    setUsersError(null);
+
+    try {
+      const currentUser = getAuth().currentUser;
+      if (!currentUser) {
+        throw new Error("Administrador não autenticado.");
+      }
+
+      const token = await currentUser.getIdToken();
+      const response = await fetch("/api/admin/users", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Não foi possível carregar os usuários.");
+      }
+
+      setAdminUsers(Array.isArray(data.users) ? data.users : []);
+    } catch (error: any) {
+      setUsersError(error?.message || "Erro ao carregar usuários.");
+    } finally {
+      setIsLoadingUsers(false);
+    }
+  };
+
+
+
+
+
+
+const loadAdminStats = async () => {
+  setIsLoadingStats(true);
+  setStatsError(null);
+
+  try {
+    const currentUser = getAuth().currentUser;
+
+    if (!currentUser) {
+      throw new Error("Administrador não autenticado.");
+    }
+
+    const token = await currentUser.getIdToken();
+
+    const response = await fetch("/api/admin/stats", {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        data.error ||
+          "Não foi possível carregar as estatísticas."
+      );
+    }
+
+    setAdminStats(data.stats);
+  } catch (error: any) {
+    setStatsError(
+      error?.message ||
+        "Erro ao carregar estatísticas."
+    );
+  } finally {
+    setIsLoadingStats(false);
+  }
+};
+
+
+
+
+
+
+ useEffect(() => {
+  if (activeSubTab === "users") {
+    void loadAdminUsers();
+  }
+
+  if (activeSubTab === "dashboard") {
+    void loadAdminStats();
+  }
+}, [activeSubTab]); 
+
+
+
+
+
+
+  const filteredAdminUsers = useMemo(() => {
+    const search = userSearch.trim().toLowerCase();
+    if (!search) return adminUsers;
+
+    return adminUsers.filter((user) =>
+      [user.displayName, user.email, user.uid, user.plan]
+        .join(" " )
+        .toLowerCase()
+        .includes(search)
+    );
+  }, [adminUsers, userSearch]);
+
+  const updateAdminUser = async (user: AdminUser, updates: Record<string, unknown>) => {
+    try {
+      const currentUser = getAuth().currentUser;
+      if (!currentUser) throw new Error("Administrador não autenticado.");
+
+      const token = await currentUser.getIdToken();
+      const response = await fetch(`/api/admin/users/${encodeURIComponent(user.uid)}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(updates),
+      });
+      const data = await response.json();
+
+      if (!response.ok) throw new Error(data.error || "Não foi possível atualizar o usuário.");
+      await loadAdminUsers();
+    } catch (error: any) {
+      alert(error?.message || "Erro ao atualizar usuário.");
+    }
+  };
+
+  const handleEditCredits = async (user: AdminUser) => {
+    const value = window.prompt(
+      `Informe o novo saldo de créditos para ${user.displayName}:`,
+      String(user.credits)
+    );
+    if (value === null) return;
+
+    const credits = Number(value);
+    if (!Number.isInteger(credits) || credits < 0) {
+      alert("Digite um número inteiro igual ou maior que zero.");
+      return;
+    }
+
+    await updateAdminUser(user, { credits });
+  };
+
+
+    // State for form controls
   const [costPerQuestion, setCostPerQuestion] = useState(config.costPerQuestion.toString());
   const [p50, setP50] = useState(config.package50Price.toString());
   const [p100, setP100] = useState(config.package100Price.toString());
@@ -99,12 +300,51 @@ export default function AdminPanel({
   };
 
   // Mock Admin Dashboard Stats
-  const stats = [
-    { label: "Benfeitores Ativos", value: "1,248", change: "+12.4%", icon: Users, color: "text-blue-600 bg-blue-50" },
-    { label: "Vendas Mercado Pago (Mês)", value: "R$ 4,890.50", change: "+8.2%", icon: DollarSign, color: "text-emerald-600 bg-emerald-50" },
-    { label: "Diálogos IA Realizados", value: "18,452", change: "+24.1%", icon: TrendingUp, color: "text-indigo-600 bg-indigo-50" },
-    { label: "Ofertas Consumidas", value: "92,260", change: "+18.3%", icon: ShieldCheck, color: "text-amber-600 bg-amber-50" }
-  ];
+  const formatMoney = (value: number): string => {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  }).format(value);
+};
+
+const stats = [
+  {
+    label: "Usuários Cadastrados",
+    value: isLoadingStats
+      ? "..."
+      : String(adminStats?.totalUsers ?? 0),
+    description: `${adminStats?.usersCreatedToday ?? 0} novos hoje`,
+    icon: Users,
+    color: "text-blue-600 bg-blue-50",
+  },
+  {
+    label: "Usuários Ativos",
+    value: isLoadingStats
+      ? "..."
+      : String(adminStats?.activeUsers ?? 0),
+    description: `${adminStats?.blockedUsers ?? 0} bloqueados`,
+    icon: ShieldCheck,
+    color: "text-emerald-600 bg-emerald-50",
+  },
+  {
+    label: "Vendas do Mês",
+    value: isLoadingStats
+      ? "..."
+      : formatMoney(adminStats?.monthlyRevenue ?? 0),
+    description: `${adminStats?.totalCreditsSold ?? 0} créditos vendidos`,
+    icon: DollarSign,
+    color: "text-indigo-600 bg-indigo-50",
+  },
+  {
+    label: "Faturamento Total",
+    value: isLoadingStats
+      ? "..."
+      : formatMoney(adminStats?.totalRevenue ?? 0),
+    description: `${adminStats?.totalCredits ?? 0} créditos em contas`,
+    icon: TrendingUp,
+    color: "text-amber-600 bg-amber-50",
+  },
+];
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 animate-fade-in" id="admin-panel">
@@ -122,6 +362,7 @@ export default function AdminPanel({
         <div className="flex flex-wrap gap-1 bg-stone-800 p-1.5 rounded-xl text-xs font-semibold">
           {[
             { id: "dashboard", label: "Dashboard" },
+            { id: "users", label: "Usuários" },
             { id: "packages", label: "Preços & Ofertas" },
             { id: "blog", label: `Blog (${draftArticles.length})` },
             { id: "logs", label: "Logs" },
@@ -143,8 +384,37 @@ export default function AdminPanel({
       </div>
 
       {/* SUBTAB 1: DASHBOARD STATS */}
-      {activeSubTab === "dashboard" && (
-        <div className="space-y-6 animate-fade-in" id="admin-dashboard-pane">
+      
+
+
+
+{activeSubTab === "dashboard" && (
+  <>
+    {statsError && (
+      <div className="p-3 mb-4 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between">
+        <div className="flex items-center gap-2 text-red-700 text-xs">
+          <AlertCircle className="w-4 h-4" />
+          <span>{statsError}</span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadAdminStats()}
+          className="text-xs font-bold text-red-700 hover:underline"
+        >
+          Tentar novamente
+        </button>
+      </div>
+    )}
+
+    <div
+      className="space-y-6 animate-fade-in"
+      id="admin-dashboard-pane"
+    >
+
+
+
+
           {/* Key metrics grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {stats.map((metric, idx) => {
@@ -154,7 +424,7 @@ export default function AdminPanel({
                   <div>
                     <span className="text-[10px] uppercase font-bold tracking-widest text-nature-muted block">{metric.label}</span>
                     <span className="text-xl font-serif font-bold text-nature-heading block mt-1">{metric.value}</span>
-                    <span className="text-[10px] text-emerald-600 font-bold">{metric.change} do mês anterior</span>
+                    <span className="text-[10px] text-emerald-600 font-bold">{metric.description}</span>
                   </div>
                   <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${metric.color}`}>
                     <Icon className="w-5 h-5" />
@@ -205,13 +475,193 @@ export default function AdminPanel({
                   <span className="font-medium text-nature-secondary">Webhook Mercado Pago</span>
                   <span className="text-emerald-600 font-bold">● Pronto</span>
                 </div>
-                <div className="flex justify-between items-center py-2">
-                  <span className="font-medium text-nature-secondary">Versão da Plataforma</span>
-                  <span className="font-mono text-nature-muted font-bold">v2.4.0-consagrado</span>
-                </div>
-              </div>
+                
+
+<div className="flex justify-between items-center py-2">
+  <span className="font-medium text-nature-secondary">Versão da Plataforma</span>
+  <span className="font-mono text-nature-muted font-bold">v2.4.0-consagrado</span>
+</div>
+</div>
+
+</div>
+</div>
+</div>
+</>
+)}
+
+
+
+
+
+
+
+
+
+    {/* SUBTAB: GESTÃO DE USUÁRIOS */}
+      {activeSubTab === "users" && (
+        <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-3xl p-6 shadow-xs space-y-5 animate-fade-in" id="admin-users-pane">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h3 className="font-serif text-lg font-bold text-nature-heading flex items-center gap-2">
+                <UserCog className="w-5 h-5 text-nature-primary" /> Gestão de Usuários
+              </h3>
+              <p className="text-xs text-nature-secondary">Dados reais da coleção users do Firestore.</p>
             </div>
 
+            <div className="flex gap-2">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-nature-muted" />
+                <input
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Nome, e-mail, UID ou plano"
+                  className="w-full md:w-72 pl-9 pr-3 py-2.5 border border-nature-border rounded-xl bg-nature-bg/30 text-xs outline-none focus:border-nature-primary"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadAdminUsers()}
+                disabled={isLoadingUsers}
+                className="px-3 py-2.5 rounded-xl bg-nature-primary text-white disabled:opacity-50"
+                title="Atualizar lista"
+              >
+                <RefreshCw className={`w-4 h-4 ${isLoadingUsers ? "animate-spin" : ""}`} />
+              </button>
+            </div>
+          </div>
+
+          {usersError && (
+            <div className="p-3 bg-red-50 text-red-700 border border-red-100 rounded-xl text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4" /> {usersError}
+            </div>
+          )}
+
+          <div className="border border-nature-border rounded-2xl overflow-x-auto">
+            <table className="w-full min-w-[900px] text-xs">
+              <thead className="bg-nature-sidebar dark:bg-stone-850 text-nature-heading">
+                <tr>
+                  <th className="text-left p-3">Usuário</th>
+                  <th className="text-left p-3">Plano</th>
+                  <th className="text-center p-3">Créditos</th>
+                  <th className="text-left p-3">Cadastro</th>
+                  <th className="text-center p-3">Estado</th>
+                  <th className="text-right p-3">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-nature-border/50">
+                {isLoadingUsers ? (
+                  <tr><td colSpan={6} className="p-10 text-center text-nature-muted">Carregando usuários...</td></tr>
+                ) : filteredAdminUsers.length === 0 ? (
+                  <tr><td colSpan={6} className="p-10 text-center text-nature-muted">Nenhum usuário encontrado.</td></tr>
+                ) : (
+                  filteredAdminUsers.map((user) => (
+                    <tr key={user.uid} className="hover:bg-nature-bg/30">
+                      <td className="p-3">
+                        <div className="font-semibold text-nature-heading">{user.displayName}</div>
+                        <div className="text-nature-muted">{user.email || "Sem e-mail"}</div>
+                        <div className="font-mono text-[9px] text-nature-muted mt-0.5">{user.uid}</div>
+                      </td>
+                      <td className="p-3">
+                        <select
+                          value={user.plan}
+                          onChange={(e) => void updateAdminUser(user, { plan: e.target.value })}
+                          className="border border-nature-border rounded-lg px-2 py-1.5 bg-transparent"
+                        >
+                          <option value="free">Free</option>
+                          <option value="prata">Prata</option>
+                          <option value="ouro">Ouro</option>
+                        </select>
+                      </td>
+                      <td className="p-3 text-center font-mono font-bold">{user.credits}</td>
+                      <td className="p-3 text-nature-secondary">
+                        {user.createdAt ? new Date(user.createdAt).toLocaleDateString("pt-BR") : "Não informado"}
+                      </td>
+                      <td className="p-3 text-center">
+                        <span className={`px-2 py-1 rounded-full text-[10px] font-bold ${
+                          user.disabled ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"
+                        }`}>
+                          {user.disabled ? "Bloqueado" : "Ativo"}
+                        </span>
+                      </td>
+                      <td className="p-3">
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleEditCredits(user)}
+                            className="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-bold hover:bg-blue-100"
+                          >
+                            Editar créditos
+                          </button>
+                          
+
+<button
+  type="button"
+  onClick={async () => {
+    try {
+      const currentUser = getAuth().currentUser;
+
+      if (!currentUser) {
+        throw new Error("Administrador não autenticado.");
+      }
+
+      const token = await currentUser.getIdToken();
+
+      const response = await fetch(
+        `/api/admin/users/${encodeURIComponent(user.uid)}/status`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            disabled: !user.disabled,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error ||
+            "Não foi possível alterar o status do usuário."
+        );
+      }
+
+      await loadAdminUsers();
+    } catch (error: any) {
+      alert(
+        error?.message ||
+          "Erro ao bloquear ou desbloquear usuário."
+      );
+    }
+  }}
+  className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 ${
+    user.disabled
+      ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+      : "bg-red-50 text-red-700 hover:bg-red-100"
+  }`}
+>
+  {user.disabled ? (
+    <Unlock className="w-3.5 h-3.5" />
+  ) : (
+    <Ban className="w-3.5 h-3.5" />
+  )}
+
+  {user.disabled ? "Desbloquear" : "Bloquear"}
+</button>
+
+
+
+
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

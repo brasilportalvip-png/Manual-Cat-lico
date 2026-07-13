@@ -1,22 +1,20 @@
 import React, { useState, useRef, useEffect } from "react";
 import { Send, Compass, Sparkles, BookOpen, Heart, Trash2, Shield, AlertCircle } from "lucide-react";
 import { Message } from "../types";
+import { auth } from "../firebase";
+
+
 
 interface TeofiloChatProps {
   initialPrompt?: string;
-  onNavigateToTab?: (tab: string) => void;
-  offers?: number;
-  onConsumeOffer?: () => boolean;
-  costPerQuestion?: number;
 }
 
-export default function TeofiloChat({ 
-  initialPrompt, 
-  onNavigateToTab,
-  offers = 150,
-  onConsumeOffer,
-  costPerQuestion = 5
+export default function TeofiloChat({
+  initialPrompt
 }: TeofiloChatProps) {
+
+
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -66,22 +64,9 @@ export default function TeofiloChat({
   const handleSendMessage = async (textToSend: string) => {
     if (!textToSend.trim() || isLoading) return;
 
-    // Check offers balance before sending query to AI
-    if (offers < costPerQuestion) {
-      setError(`Seu saldo de ofertas acabou (${offers}/${costPerQuestion} necessárias). Por favor, adquira um novo pacote na aba 'Perfil & Ofertas' ou faça uma doação para continuar consultando o Irmão Teófilo.`);
-      return;
-    }
+   
+setError(null);
 
-    setError(null);
-
-    // Consume the offers
-    if (onConsumeOffer) {
-      const consumed = onConsumeOffer();
-      if (!consumed) {
-        setError("Erro ao processar o consumo de ofertas de diálogo.");
-        return;
-      }
-    }
 
     const userMsg: Message = {
       id: Date.now().toString(),
@@ -98,9 +83,14 @@ export default function TeofiloChat({
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        
+headers: {
+  "Content-Type": "application/json",
+  Authorization: `Bearer ${await auth.currentUser?.getIdToken()}`,
+},
+
+
+
         body: JSON.stringify({
           messages: updatedMessages.map(m => ({ role: m.role, content: m.content }))
         }),
@@ -140,9 +130,11 @@ export default function TeofiloChat({
       {/* Chat Header */}
       <div className="flex justify-between items-center px-6 py-4 bg-nature-sidebar border-b border-nature-border" id="chat-header">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-[#5A5A40] flex items-center justify-center border border-nature-border shadow-xs">
-            <span className="text-lg font-serif text-white font-semibold">†</span>
-          </div>
+          <img
+  src="/images/irmao-teofilo.png"
+  alt="Irmão Teófilo"
+  className="w-14 h-14 rounded-full object-cover border-2 border-amber-500 shadow-lg"
+/>
           <div>
             <h2 className="font-serif font-bold text-nature-heading text-lg flex items-center gap-2">
               Conversar com Irmão Teófilo
@@ -152,10 +144,12 @@ export default function TeofiloChat({
           </div>
         </div>
         <div className="flex items-center gap-4">
-          <div className="text-right hidden sm:block">
-            <span className="text-[10px] text-nature-muted uppercase font-bold tracking-wider block">Saldo de Ofertas</span>
-            <p className="text-xs font-mono font-bold text-nature-primary">{offers} disponíveis</p>
-          </div>
+          
+
+
+
+
+
           {messages.length > 0 && (
             <button
               onClick={clearChat}
@@ -173,9 +167,11 @@ export default function TeofiloChat({
       <div className="flex-1 overflow-y-auto p-6 bg-[#FBFBFA] space-y-6" id="chat-feed">
         {messages.length === 0 ? (
           <div className="h-full flex flex-col justify-center items-center text-center max-w-lg mx-auto py-8 animate-fade-in" id="welcome-chat-screen">
-            <div className="w-16 h-16 rounded-2xl bg-nature-accent flex items-center justify-center border border-nature-border shadow-xs mb-6">
-              <Sparkles className="w-8 h-8 text-nature-primary" />
-            </div>
+            <img
+  src="/images/irmao-teofilo.png"
+  alt="Irmão Teófilo"
+  className="w-28 h-28 rounded-full object-cover border-4 border-amber-500 shadow-xl mb-6"
+/>
             <h3 className="font-serif text-2xl font-bold text-nature-heading mb-2">
               Salve Maria! Sou o Irmão Teófilo.
             </h3>
@@ -217,9 +213,11 @@ export default function TeofiloChat({
                 id={`message-container-${msg.id}`}
               >
                 {msg.role !== "user" && (
-                  <div className="w-8 h-8 rounded-full bg-nature-accent flex-shrink-0 flex items-center justify-center border border-nature-border shadow-xs">
-                    <span className="text-xs font-serif font-bold text-nature-primary">†</span>
-                  </div>
+                  <img
+  src="/images/irmao-teofilo.png"
+  alt="Irmão Teófilo"
+  className="w-10 h-10 rounded-full object-cover border border-amber-500 shadow-md flex-shrink-0"
+/>
                 )}
                 <div
                   className={`max-w-[85%] rounded-2xl px-5 py-4 ${
@@ -241,9 +239,11 @@ export default function TeofiloChat({
 
             {isLoading && (
               <div className="flex gap-4 justify-start animate-pulse" id="loading-message">
-                <div className="w-8 h-8 rounded-full bg-nature-accent flex-shrink-0 flex items-center justify-center border border-nature-border">
-                  <span className="text-xs font-serif font-bold text-nature-primary">†</span>
-                </div>
+                <img
+  src="/images/irmao-teofilo.png"
+  alt="Irmão Teófilo"
+  className="w-10 h-10 rounded-full object-cover border border-amber-500 shadow-md flex-shrink-0"
+/>
                 <div className="bg-white border border-nature-border text-nature-secondary rounded-2xl rounded-tl-none px-5 py-4 shadow-xs text-sm flex items-center gap-2">
                   <div className="flex gap-1">
                     <span className="w-2 h-2 rounded-full bg-nature-primary animate-bounce" style={{ animationDelay: '0ms' }}></span>
@@ -267,34 +267,60 @@ export default function TeofiloChat({
         )}
       </div>
 
-      {/* Input Form */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          handleSendMessage(input);
-        }}
-        className="p-4 bg-white border-t border-nature-border flex items-center gap-2"
-        id="chat-input-form"
-      >
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Consulte a Bíblia, o Catecismo ou peça uma orientação..."
-          disabled={isLoading}
-          className="flex-1 bg-white border border-nature-border text-nature-text text-sm rounded-xl px-4 py-3 focus:outline-none focus:border-nature-primary focus:ring-1 focus:ring-nature-primary transition-all placeholder:text-nature-muted"
-          id="chat-input-field"
-        />
-        <button
-          type="submit"
-          disabled={isLoading || !input.trim()}
-          className="p-3 bg-nature-primary hover:bg-nature-heading text-white rounded-xl transition-all shadow-xs active:scale-95 disabled:opacity-40 disabled:scale-100 disabled:pointer-events-none"
-          title="Enviar Mensagem"
-          id="chat-send-btn"
-        >
-          <Send className="w-4 h-4" />
-        </button>
-      </form>
+      
+
+
+
+
+{/* Input Form */}
+<form
+  onSubmit={(e) => {
+    e.preventDefault();
+    handleSendMessage(input);
+  }}
+  className="relative border-t border-amber-500/50 bg-[#FFF9E9] p-3 sm:p-4"
+  id="chat-input-form"
+>
+  {/* Brilho discreto */}
+  <div className="pointer-events-none absolute inset-x-3 top-1/2 h-10 -translate-y-1/2 rounded-2xl bg-amber-400/10 blur-lg animate-pulse sm:inset-x-4" />
+
+  <div className="relative flex flex-col gap-3 rounded-2xl border-2 border-amber-500 bg-white p-2 shadow-[0_0_18px_rgba(245,158,11,0.45)] transition-all duration-300 focus-within:border-yellow-400 focus-within:shadow-[0_0_25px_rgba(250,204,21,0.65)] sm:flex-row sm:items-center">
+
+    <div className="flex min-w-0 flex-1 items-center px-3">
+      <input
+        type="text"
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        placeholder="Escreva sua mensagem ao Irmão Teófilo..."
+        disabled={isLoading}
+        className="min-w-0 flex-1 bg-transparent px-1 py-3 text-sm font-medium text-nature-text outline-none placeholder:text-amber-700/80 sm:text-base md:text-lg"
+        id="chat-input-field"
+      />
+    </div>
+
+    <button
+      type="submit"
+      disabled={isLoading || !input.trim()}
+      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-yellow-300 bg-linear-to-r from-amber-500 via-yellow-400 to-amber-600 px-5 py-3 font-bold text-stone-950 shadow-[0_0_18px_rgba(245,158,11,0.55)] transition-all duration-300 hover:scale-[1.02] hover:shadow-[0_0_25px_rgba(250,204,21,0.75)] active:scale-95 disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none sm:w-auto md:min-h-14 md:px-7 md:text-base"
+      title="Enviar mensagem ao Irmão Teófilo"
+      id="chat-send-btn"
+    >
+      <Send className="h-5 w-5 shrink-0" />
+      <span>Enviar</span>
+    </button>
+
+  </div>
+
+  <p className="relative mt-2 text-center text-[10px] font-bold uppercase tracking-widest text-amber-800 sm:text-xs">
+    Faça sua pergunta ao Irmão Teófilo
+  </p>
+</form>
+
+
+
+
+
+
 
       {/* Small disclaimer footer */}
       <div className="bg-[#F1EDE4] text-[10px] text-nature-secondary text-center py-2 px-4 border-t border-nature-border/50">

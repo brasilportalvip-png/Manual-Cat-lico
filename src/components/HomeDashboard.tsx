@@ -57,7 +57,7 @@ export default function HomeDashboard({
             <span>†</span> Manual Católico e Direção Espiritual
           </div>
           <h2 className="font-serif text-3xl md:text-5xl font-bold tracking-tight text-nature-heading leading-tight">
-            Seja bem-vindo ao seu refúgio diário de fé e oração
+            A paz de Cristo, meus irmãos!
           </h2>
           <p className="text-sm md:text-base text-nature-secondary leading-relaxed max-w-lg">
             Estude as Sagradas Escrituras, acompanhe a liturgia diária da Igreja e dialogue com o <strong>Irmão Teófilo</strong>, sua inteligência artificial para formação doutrinária.

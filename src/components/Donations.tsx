@@ -13,34 +13,128 @@ export default function Donations({ onDonate, isDarkMode }: DonationsProps) {
 
   const PRESETS = ["15.00", "30.00", "50.00", "100.00"];
 
-  const handleSubmitDonation = (e: React.FormEvent) => {
-    e.preventDefault();
-    const finalAmt = parseFloat(customAmount || donateAmount);
-    if (isNaN(finalAmt) || finalAmt <= 0) return;
+  const handleSubmitDonation = async (
+  e: React.FormEvent
+) => {
+  e.preventDefault();
 
-    setDonateStatus("submitting");
-    setTimeout(() => {
-      onDonate(finalAmt);
-      setDonateStatus("success");
-    }, 1500);
-  };
+  const finalAmt = Number(
+    customAmount || donateAmount
+  );
+
+  if (
+    !Number.isFinite(finalAmt) ||
+    finalAmt < 1
+  ) {
+    alert(
+      "Informe um valor de doação igual ou maior que R$ 1,00."
+    );
+    return;
+  }
+
+  setDonateStatus("submitting");
+
+  try {
+    const response = await fetch(
+      "/api/donations/create-preference",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          amount: finalAmt,
+        }),
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        data.error ||
+          "Não foi possível iniciar a doação."
+      );
+    }
+
+    if (
+      typeof data.checkoutUrl !== "string" ||
+      !data.checkoutUrl
+    ) {
+      throw new Error(
+        "O Mercado Pago não retornou o endereço do pagamento."
+      );
+    }
+
+    onDonate(finalAmt);
+
+    window.location.href = data.checkoutUrl;
+  } catch (error: any) {
+    console.error(
+      "Erro ao abrir doação:",
+      error
+    );
+
+    alert(
+      error?.message ||
+        "Não foi possível abrir o Mercado Pago."
+    );
+
+    setDonateStatus("idle");
+  }
+};
 
   return (
     <div className="max-w-3xl mx-auto space-y-8 animate-fade-in" id="donations-view">
       
       {/* Intro explanation banner */}
-      <section className="bg-white dark:bg-stone-900 border border-nature-border rounded-3xl p-8 shadow-xs text-center space-y-4">
-        <div className="w-16 h-16 rounded-full bg-red-50 dark:bg-stone-850 flex items-center justify-center mx-auto text-red-500 border border-nature-border shadow-xs">
-          <Heart className="w-8 h-8 animate-pulse" />
-        </div>
-        <h2 className="font-serif text-3xl font-bold text-nature-heading">Dízimo e Doação ao Manual Católico</h2>
-        <p className="text-sm text-nature-secondary max-w-xl mx-auto leading-relaxed">
-          O Manual Católico é uma obra de evangelização digital sem fins lucrativos. Nós não veiculamos anúncios comerciais de nenhuma espécie, para preservar o recolhimento espiritual de nossos usuários. 
-        </p>
-        <p className="text-xs text-nature-muted max-w-lg mx-auto leading-relaxed italic">
-          Os recursos arrecadados nesta página são destinados exclusivamente para cobrir os custos operacionais do servidor na nuvem, o tráfego de dados e as consultas do modelo de inteligência artificial do Irmão Teófilo.
-        </p>
-      </section>
+<section className="relative overflow-hidden rounded-3xl border border-amber-500/40 bg-white px-5 py-7 text-center shadow-[0_0_30px_rgba(245,158,11,0.16)] dark:bg-stone-900 sm:px-8 sm:py-9 md:px-10">
+  {/* Decoração suave */}
+  <div className="pointer-events-none absolute -left-16 -top-16 h-40 w-40 rounded-full bg-amber-300/15 blur-3xl" />
+  <div className="pointer-events-none absolute -bottom-16 -right-16 h-40 w-40 rounded-full bg-amber-500/10 blur-3xl" />
+
+  <div className="relative mx-auto flex max-w-2xl flex-col items-center">
+    <div className="relative">
+      <div className="absolute inset-0 rounded-full bg-amber-400/25 blur-xl" />
+
+      <img
+        src="/images/irmao-teofilo.png"
+        alt="Irmão Teófilo"
+        className="relative h-24 w-24 rounded-full border-4 border-amber-500 object-cover shadow-xl sm:h-28 sm:w-28 md:h-32 md:w-32"
+      />
+    </div>
+
+    <p className="mt-4 text-[10px] font-bold uppercase tracking-[0.22em] text-amber-700 sm:text-xs">
+      Manual Católico
+    </p>
+
+    <h2 className="mt-2 font-serif text-2xl font-bold leading-tight text-nature-heading sm:text-3xl md:text-4xl">
+      Seja um Benfeitor desta Missão
+    </h2>
+
+    <p className="mt-4 max-w-xl text-sm leading-relaxed text-nature-secondary sm:text-base">
+      O Manual Católico é uma obra de evangelização digital criada para
+      levar oração, formação, liturgia e orientação espiritual às pessoas
+      que desejam crescer na fé.
+    </p>
+
+    <p className="mt-3 max-w-xl text-xs leading-relaxed text-nature-muted sm:text-sm">
+      Sua contribuição ajuda na manutenção da plataforma, dos servidores,
+      dos conteúdos católicos e das melhorias necessárias para que esta
+      missão continue disponível e alcance cada vez mais irmãos.
+    </p>
+
+    <div className="mt-5 rounded-2xl border border-amber-500/30 bg-amber-50/70 px-4 py-3 dark:bg-stone-800 sm:px-6">
+      <p className="font-serif text-sm italic leading-relaxed text-stone-700 dark:text-stone-300 sm:text-base">
+        “Deus ama a quem dá com alegria.”
+      </p>
+
+      <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-amber-800">
+        II Coríntios 9,7
+      </p>
+    </div>
+  </div>
+</section>
 
       {/* Main Donation panel */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6" id="donation-panel-grid">

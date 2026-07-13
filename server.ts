@@ -1,10 +1,404 @@
+import { MercadoPagoConfig, Preference, Payment } from "mercadopago";
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
+import { cert, getApps, initializeApp } from "firebase-admin/app";
+import { getFirestore } from "firebase-admin/firestore";
+import { getAuth } from "firebase-admin/auth";
+import admin from "firebase-admin";
+import crypto from "node:crypto";
+import {
+  applyCoreSecurity,
+  applySecurityErrorHandler,
+} from "./security";
+
+import { validateMercadoPagoWebhook } from "./mercadopago-webhook-security";
+
+
+
 
 dotenv.config();
+
+
+const mercadoPagoAccessToken = process.env.MERCADO_PAGO_ACCESS_TOKEN;
+
+if (!mercadoPagoAccessToken) {
+  throw new Error(
+    "MERCADO_PAGO_ACCESS_TOKEN não configurado nas variáveis de ambiente."
+  );
+}
+
+const mercadoPagoClient = new MercadoPagoConfig({
+  accessToken: mercadoPagoAccessToken,
+});
+
+
+
+
+
+const MERCADO_PAGO_PLANS = {
+  prata: {
+    id: "prata",
+    title: "Plano Prata — Manual Católico",
+    price: 49,
+    credits: 50,
+  },
+  ouro: {
+    id: "ouro",
+    title: "Plano Ouro — Manual Católico",
+    price: 120,
+    credits: 125,
+  },
+} as const;
+
+type MercadoPagoPlanId = keyof typeof MERCADO_PAGO_PLANS;
+
+const FREE_PLAN_CREDITS = 15;
+const CREDITS_PER_QUESTION = 5;
+
+
+
+
+let firestoreInstance: admin.firestore.Firestore | null = null;
+let authInstance: admin.auth.Auth | null = null;
+
+function initializeFirebaseAdmin(): void {
+  if (firestoreInstance && authInstance) {
+    return;
+  }
+
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
+
+  if (!projectId || !clientEmail || !privateKey) {
+    throw new Error(
+      "Firebase Admin não configurado. Verifique FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL e FIREBASE_PRIVATE_KEY."
+    );
+  }
+
+  const firebaseApp =
+  getApps().length > 0
+    ? getApps()[0]
+    : initializeApp({
+        credential: cert({
+          projectId,
+          clientEmail,
+          privateKey,
+        }),
+      });
+
+  firestoreInstance = getFirestore(firebaseApp);
+authInstance = getAuth(firebaseApp);
+
+  console.log("FIREBASE ADMIN E FIRESTORE INICIALIZADOS");
+}
+
+
+
+
+
+
+
+
+function getAdminDb() {
+  initializeFirebaseAdmin();
+  return firestoreInstance!;
+}
+
+function getAdminAuth() {
+  initializeFirebaseAdmin();
+  return authInstance!;
+}
+
+
+
+
+
+async function requireAdmin(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+): Promise<void> {
+  try {
+    const authorization = req.headers.authorization || "";
+    const match = authorization.match(/^Bearer\s+(.+)$/i);
+
+    if (!match) {
+      res.status(401).json({
+        error: "Token de autenticação não informado.",
+      });
+      return;
+    }
+
+    const decodedToken = await getAdminAuth().verifyIdToken(match[1]);
+
+    const adminDoc = await getAdminDb()
+      .collection("users")
+      .doc(decodedToken.uid)
+      .get();
+
+    if (
+      !adminDoc.exists ||
+      adminDoc.data()?.role !== "admin"
+    ) {
+      res.status(403).json({
+        error: "Acesso permitido somente para administradores.",
+      });
+      return;
+    }
+
+    res.locals.adminUid = decodedToken.uid;
+
+    next();
+  } catch (error) {
+    console.error(
+      "Erro ao validar administrador:",
+      error
+    );
+
+    res.status(401).json({
+      error: "Token de autenticação inválido ou expirado.",
+    });
+  }
+}
+
+
+
+
+
+
+type RegistrationSecurityEntry = {
+  uid: string;
+  createdAtMs: number;
+  ipHash: string;
+  fingerprintHash: string;
+  deviceHash: string | null;
+};
+
+type RegistrationSecurityResult = {
+  creditsBlocked: boolean;
+  initialCredits: number;
+  fraudReasons: string[];
+  fingerprintHash: string;
+  ipHash: string;
+  deviceHash: string | null;
+};
+
+function getRequestIp(req: express.Request): string {
+  const forwardedFor = req.headers["x-forwarded-for"];
+
+  if (typeof forwardedFor === "string" && forwardedFor.trim()) {
+    return forwardedFor.split(",")[0].trim();
+  }
+
+  if (Array.isArray(forwardedFor) && forwardedFor.length > 0) {
+    return String(forwardedFor[0]).split(",")[0].trim();
+  }
+
+  return req.ip || req.socket.remoteAddress || "unknown";
+}
+
+function getSecurityHash(value: string): string {
+  const secret =
+    process.env.SECURITY_FINGERPRINT_SECRET ||
+    process.env.FIREBASE_PRIVATE_KEY ||
+    process.env.FIREBASE_PROJECT_ID ||
+    "manual-catolico-security";
+
+  return crypto
+    .createHmac("sha256", secret)
+    .update(value)
+    .digest("hex");
+}
+
+function normalizeOptionalSecurityValue(value: unknown): string {
+  return typeof value === "string"
+    ? value.replace(/\0/g, "").trim().slice(0, 300)
+    : "";
+}
+
+async function evaluateRegistrationSecurity(
+  req: express.Request,
+  uid: string,
+  email: string
+): Promise<RegistrationSecurityResult> {
+  const db = getAdminDb();
+  const nowMs = Date.now();
+  const cutoffMs = nowMs - 24 * 60 * 60 * 1000;
+
+  const ip = getRequestIp(req);
+  const userAgent = String(req.headers["user-agent"] || "unknown").slice(0, 500);
+  const language = String(req.headers["accept-language"] || "unknown").slice(0, 200);
+  const deviceId = normalizeOptionalSecurityValue(req.body?.deviceId);
+  const sessionSign = normalizeOptionalSecurityValue(req.body?.session);
+  const browser = normalizeOptionalSecurityValue(req.body?.browser);
+
+  const ipHash = getSecurityHash(`ip:${ip}`);
+  const userAgentHash = getSecurityHash(`ua:${userAgent}`);
+  const deviceHash = deviceId
+    ? getSecurityHash(`device:${deviceId}`)
+    : null;
+
+  const fingerprintHash = getSecurityHash(
+    [
+      "fingerprint",
+      ipHash,
+      userAgentHash,
+      language,
+      deviceHash || "no-device",
+      sessionSign || "no-session",
+      browser || "no-browser",
+    ].join("|")
+  );
+
+  const fingerprintRef = db
+    .collection("registration_security")
+    .doc(`fingerprint_${fingerprintHash}`);
+  const ipRef = db
+    .collection("registration_security")
+    .doc(`ip_${ipHash}`);
+  const deviceRef = deviceHash
+    ? db.collection("registration_security").doc(`device_${deviceHash}`)
+    : null;
+  const logRef = db.collection("security_logs").doc();
+
+  let result: RegistrationSecurityResult = {
+    creditsBlocked: false,
+    initialCredits: FREE_PLAN_CREDITS,
+    fraudReasons: [],
+    fingerprintHash,
+    ipHash,
+    deviceHash,
+  };
+
+  await db.runTransaction(async (transaction) => {
+    const fingerprintDoc = await transaction.get(fingerprintRef);
+    const ipDoc = await transaction.get(ipRef);
+    const deviceDoc = deviceRef ? await transaction.get(deviceRef) : null;
+
+    const readEntries = (
+      data: admin.firestore.DocumentData | undefined
+    ): RegistrationSecurityEntry[] => {
+      const rawEntries = Array.isArray(data?.entries) ? data.entries : [];
+
+      return rawEntries
+        .filter(
+          (entry: unknown): entry is RegistrationSecurityEntry =>
+            Boolean(entry) &&
+            typeof entry === "object" &&
+            typeof (entry as RegistrationSecurityEntry).uid === "string" &&
+            typeof (entry as RegistrationSecurityEntry).createdAtMs === "number"
+        )
+        .filter((entry) => entry.createdAtMs >= cutoffMs)
+        .slice(-20);
+    };
+
+    const fingerprintEntries = readEntries(fingerprintDoc.data());
+    const ipEntries = readEntries(ipDoc.data());
+    const deviceEntries = readEntries(deviceDoc?.data());
+
+    const otherFingerprintAccounts = fingerprintEntries.filter(
+      (entry) => entry.uid !== uid
+    );
+    const otherIpAccounts = ipEntries.filter((entry) => entry.uid !== uid);
+    const otherDeviceAccounts = deviceEntries.filter(
+      (entry) => entry.uid !== uid
+    );
+
+    const fraudReasons: string[] = [];
+
+    if (otherFingerprintAccounts.length > 0) {
+      fraudReasons.push("fingerprint_already_used_24h");
+    }
+
+    if (otherDeviceAccounts.length > 0) {
+      fraudReasons.push("device_already_used_24h");
+    }
+
+    if (otherIpAccounts.length >= 2) {
+      fraudReasons.push("too_many_accounts_same_ip_24h");
+    }
+
+    const creditsBlocked = fraudReasons.length > 0;
+    const initialCredits = creditsBlocked ? 0 : FREE_PLAN_CREDITS;
+
+    const entry: RegistrationSecurityEntry = {
+      uid,
+      createdAtMs: nowMs,
+      ipHash,
+      fingerprintHash,
+      deviceHash,
+    };
+
+    const appendEntry = (
+      entries: RegistrationSecurityEntry[]
+    ): RegistrationSecurityEntry[] => [
+      ...entries.filter((item) => item.uid !== uid),
+      entry,
+    ].slice(-20);
+
+    transaction.set(
+      fingerprintRef,
+      {
+        type: "fingerprint",
+        entries: appendEntry(fingerprintEntries),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    transaction.set(
+      ipRef,
+      {
+        type: "ip",
+        entries: appendEntry(ipEntries),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    if (deviceRef) {
+      transaction.set(
+        deviceRef,
+        {
+          type: "device",
+          entries: appendEntry(deviceEntries),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+
+    transaction.set(logRef, {
+      type: "registration_security_check",
+      userId: uid,
+      emailHash: getSecurityHash(`email:${email.toLowerCase()}`),
+      ipHash,
+      fingerprintHash,
+      deviceHash,
+      creditsGranted: initialCredits,
+      promotionalCreditsBlocked: creditsBlocked,
+      fraudReasons,
+      userAgentHash,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAtMs: nowMs,
+    });
+
+    result = {
+      creditsBlocked,
+      initialCredits,
+      fraudReasons,
+      fingerprintHash,
+      ipHash,
+      deviceHash,
+    };
+  });
+
+  return result;
+}
 
 // Shared Gemini Client
 let ai: GoogleGenAI | null = null;
@@ -489,84 +883,1258 @@ Regras de Resposta:
 3. Formate suas respostas de modo limpo, estruturado, elegante e fácil de ler (com parágrafos bem espaçados, listas e negritos).
 4. Termine sempre as interações com uma breve palavra de paz ou uma pequena bênção/saudação fraterna (ex: "Que Deus te abençoe", "Em união de orações", "Fraternalmente, Irmão Teófilo").`;
 
-async function startServer() {
-  const app = express();
-  const PORT = 3000;
+const app = express();
+const PORT = Number(process.env.PORT || 3000);
 
-  app.use(express.json());
+app.use(
+  express.json({
+    limit: "64kb",
+    strict: true,
+  })
+);
+
+applyCoreSecurity(app, {
+  appUrl: process.env.APP_URL,
+  environment: process.env.NODE_ENV,
+});
+
+async function startServer() {
 
   // API Endpoints
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok", message: "Server is healthy." });
   });
 
-  // 1. Chat with Irmão Teófilo
-  app.post("/api/chat", async (req, res) => {
+  // Cria ou atualiza o perfil do usuário autenticado no Firestore.
+  // Também impede múltiplas contas de receberem créditos promocionais repetidos.
+  app.post("/api/users/create", async (req, res) => {
     try {
-      const { messages } = req.body;
-      if (!messages || !Array.isArray(messages)) {
-        res.status(400).json({ error: "O corpo da requisição deve conter uma lista de mensagens." });
+      const authorization = req.headers.authorization || "";
+      const match = authorization.match(/^Bearer\s+(.+)$/i);
+
+      if (!match) {
+        res.status(401).json({ error: "Token de autenticação não informado." });
         return;
       }
 
-      const client = getGeminiClient();
-      
-      // Transform history to Gemini SDK chat format
-      // SDK chats.create uses history as { role: 'user' | 'model', parts: [{ text: string }] }[]
-      const history = messages.slice(0, -1).map((msg: any) => ({
-        role: msg.role === "assistant" ? "model" : "user",
-        parts: [{ text: msg.content }]
-      }));
+      const decodedToken = await getAdminAuth().verifyIdToken(match[1]);
+      const displayName =
+        typeof req.body?.displayName === "string"
+          ? req.body.displayName.trim().slice(0, 100)
+          : "";
 
-      const lastMessage = messages[messages.length - 1];
-      if (!lastMessage || !lastMessage.content) {
-        res.status(400).json({ error: "A última mensagem é inválida." });
-        return;
+      const userRecord = await getAdminAuth().getUser(decodedToken.uid);
+      const userRef = getAdminDb().collection("users").doc(decodedToken.uid);
+      const existingUser = await userRef.get();
+      const existingData = existingUser.data() || {};
+      const now = admin.firestore.FieldValue.serverTimestamp();
+      const email = decodedToken.email || userRecord.email || "";
+
+      let registrationSecurity: RegistrationSecurityResult | null = null;
+
+      if (!existingUser.exists) {
+        registrationSecurity = await evaluateRegistrationSecurity(
+          req,
+          decodedToken.uid,
+          email
+        );
       }
 
-      // Call Gemini with our robust retry mechanism
-      const response = await callWithRetry(async () => {
-        // Create a chat session with the system instruction
-        const chat = client.chats.create({
-          model: "gemini-3.5-flash",
-          config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
-            temperature: 0.7,
-          },
-          history: history
-        });
+      const profileData: Record<string, unknown> = {
+        uid: decodedToken.uid,
+        email,
+        displayName:
+          displayName ||
+          decodedToken.name ||
+          userRecord.displayName ||
+          "Usuário",
+        updatedAt: now,
+      };
 
-        return await chat.sendMessage({
-          message: lastMessage.content
-        });
-      });
+      if (!existingUser.exists && registrationSecurity) {
+        profileData.role = "user";
+        profileData.plan = "free";
+        profileData.credits = registrationSecurity.initialCredits;
+        profileData.promotionalCreditsBlocked =
+          registrationSecurity.creditsBlocked;
+        profileData.registrationFraudReasons =
+          registrationSecurity.fraudReasons;
+        profileData.registrationFingerprintHash =
+          registrationSecurity.fingerprintHash;
+        profileData.registrationIpHash = registrationSecurity.ipHash;
+        profileData.registrationDeviceHash = registrationSecurity.deviceHash;
+        profileData.createdAt = now;
+      } else {
+        if (typeof existingData.credits !== "number") {
+          // Perfil existente nunca recebe novamente os créditos promocionais.
+          profileData.credits = 0;
+        }
 
-      res.json({
-        content: response.text,
-        role: "assistant"
+        if (typeof existingData.plan !== "string") {
+          profileData.plan = "free";
+        }
+
+        if (typeof existingData.role !== "string") {
+          profileData.role = "user";
+        }
+      }
+
+      await userRef.set(profileData, { merge: true });
+      const savedUser = await userRef.get();
+
+      res.status(existingUser.exists ? 200 : 201).json({
+        success: true,
+        user: {
+          id: savedUser.id,
+          ...savedUser.data(),
+        },
       });
     } catch (error: any) {
-      console.error("Erro no chat com Gemini (ativando fallback):", error);
-      
-      // Immersive fallback in the voice of Brother Teofilo
-      const fallbackMsg = `Fraternalmente lhe peço desculpas. A nossa inteligência virtual está passando por um momento de grande fluxo de consultas dos fiéis. 
+      console.error("Erro ao criar perfil no Firestore:", error);
 
-Gostaria de lhe partilhar um pensamento consolador de São Padre Pio neste momento:
-*"Reze, espere e não se preocupe. A preocupação é inútil. Deus é misericordioso e ouvirá a sua oração."*
+      const isAuthError =
+        typeof error?.code === "string" &&
+        error.code.startsWith("auth/");
 
-Se você desejar, tente refazer sua pergunta em alguns instantes. Enquanto isso, encorajo-o a fazer uma pausa para oração pessoal ou a ler a Liturgia do Dia ou o Santo do Dia no menu principal.
-
-Que a paz de Nosso Senhor Jesus Cristo permaneça com você hoje e sempre!
-*Em união de orações,*
-*Irmão Teófilo (Consultor IA)*`;
-
-      res.json({
-        content: fallbackMsg,
-        role: "assistant"
+      res.status(isAuthError ? 401 : 500).json({
+        error: isAuthError
+          ? "Token de autenticação inválido ou expirado."
+          : "Não foi possível criar o perfil do usuário.",
       });
     }
   });
 
+  // Retorna o perfil do usuário autenticado.
+  app.get("/api/users/me", async (req, res) => {
+    try {
+      const authorization = req.headers.authorization || "";
+      const match = authorization.match(/^Bearer\s+(.+)$/i);
+
+      if (!match) {
+        res.status(401).json({ error: "Token de autenticação não informado." });
+        return;
+      }
+
+      const decodedToken = await getAdminAuth().verifyIdToken(match[1]);
+      const userDoc = await getAdminDb()
+        .collection("users")
+        .doc(decodedToken.uid)
+        .get();
+
+      if (!userDoc.exists) {
+        res.status(404).json({ error: "Perfil do usuário não encontrado." });
+        return;
+      }
+
+      res.json({
+        success: true,
+        user: {
+          id: userDoc.id,
+          ...userDoc.data(),
+        },
+      });
+    } catch (error: any) {
+      console.error("Erro ao buscar perfil do usuário:", error);
+      res.status(401).json({ error: "Token de autenticação inválido ou expirado." });
+    }
+  });
+
+
+
+
+
+// Lista usuários para o painel administrativo.
+app.get("/api/admin/users", requireAdmin, async (req, res) => {
+  try {
+    const usersSnapshot = await getAdminDb()
+      .collection("users")
+      .orderBy("createdAt", "desc")
+      .limit(200)
+      .get();
+
+    const users = await Promise.all(
+      usersSnapshot.docs.map(async (userDoc) => {
+        const data = userDoc.data();
+
+        let disabled = false;
+
+        try {
+          const authUser = await getAdminAuth().getUser(userDoc.id);
+          disabled = authUser.disabled;
+        } catch (authError) {
+          console.warn(
+            `Usuário ${userDoc.id} não encontrado no Firebase Authentication.`,
+            authError
+          );
+        }
+
+        return {
+          id: userDoc.id,
+          uid: userDoc.id,
+          email: typeof data.email === "string" ? data.email : "",
+          displayName:
+            typeof data.displayName === "string"
+              ? data.displayName
+              : "Usuário",
+          role:
+            typeof data.role === "string"
+              ? data.role
+              : "user",
+          plan:
+            typeof data.plan === "string"
+              ? data.plan
+              : "free",
+          credits:
+            typeof data.credits === "number"
+              ? data.credits
+              : 0,
+          disabled,
+          promotionalCreditsBlocked:
+            data.promotionalCreditsBlocked === true,
+          createdAt:
+            typeof data.createdAt?.toDate === "function"
+              ? data.createdAt.toDate().toISOString()
+              : null,
+          updatedAt:
+            typeof data.updatedAt?.toDate === "function"
+              ? data.updatedAt.toDate().toISOString()
+              : null,
+        };
+      })
+    );
+
+    res.json({
+      success: true,
+      users,
+    });
+  } catch (error) {
+    console.error(
+      "Erro ao listar usuários no painel administrativo:",
+      error
+    );
+
+    res.status(500).json({
+      error: "Não foi possível carregar os usuários.",
+    });
+  }
+});
+
+
+
+
+
+
+// Atualiza créditos e plano de um usuário pelo painel administrativo.
+app.patch("/api/admin/users/:uid", requireAdmin, async (req, res) => {
+  try {
+    const uid = String(req.params.uid || "").trim();
+
+    if (!uid) {
+      res.status(400).json({
+        error: "UID do usuário não informado.",
+      });
+      return;
+    }
+
+    const userRef = getAdminDb()
+      .collection("users")
+      .doc(uid);
+
+    const userDoc = await userRef.get();
+
+    if (!userDoc.exists) {
+      res.status(404).json({
+        error: "Usuário não encontrado.",
+      });
+      return;
+    }
+
+    const updates: Record<string, unknown> = {
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+
+    if (req.body?.credits !== undefined) {
+      const credits = Number(req.body.credits);
+
+      if (
+        !Number.isFinite(credits) ||
+        credits < 0 ||
+        !Number.isInteger(credits)
+      ) {
+        res.status(400).json({
+          error: "A quantidade de créditos deve ser um número inteiro igual ou maior que zero.",
+        });
+        return;
+      }
+
+      updates.credits = credits;
+    }
+
+    if (req.body?.plan !== undefined) {
+      const plan = String(req.body.plan)
+        .trim()
+        .toLowerCase();
+
+      const allowedPlans = ["free", "prata", "ouro"];
+
+      if (!allowedPlans.includes(plan)) {
+        res.status(400).json({
+          error: "Plano inválido. Use free, prata ou ouro.",
+        });
+        return;
+      }
+
+      updates.plan = plan;
+    }
+
+    if (
+      updates.credits === undefined &&
+      updates.plan === undefined
+    ) {
+      res.status(400).json({
+        error: "Nenhuma alteração válida foi informada.",
+      });
+      return;
+    }
+
+    await userRef.update(updates);
+
+    await getAdminDb()
+      .collection("admin_logs")
+      .add({
+        type: "user_updated",
+        adminUid: res.locals.adminUid,
+        targetUserUid: uid,
+        changes: {
+          credits:
+            updates.credits !== undefined
+              ? updates.credits
+              : null,
+          plan:
+            updates.plan !== undefined
+              ? updates.plan
+              : null,
+        },
+        createdAt:
+          admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+    const updatedUserDoc = await userRef.get();
+    const updatedData = updatedUserDoc.data() || {};
+
+    res.json({
+      success: true,
+      user: {
+        id: updatedUserDoc.id,
+        uid: updatedUserDoc.id,
+        email:
+          typeof updatedData.email === "string"
+            ? updatedData.email
+            : "",
+        displayName:
+          typeof updatedData.displayName === "string"
+            ? updatedData.displayName
+            : "Usuário",
+        role:
+          typeof updatedData.role === "string"
+            ? updatedData.role
+            : "user",
+        plan:
+          typeof updatedData.plan === "string"
+            ? updatedData.plan
+            : "free",
+        credits:
+          typeof updatedData.credits === "number"
+            ? updatedData.credits
+            : 0,
+      },
+    });
+  } catch (error) {
+    console.error(
+      "Erro ao atualizar usuário no painel administrativo:",
+      error
+    );
+
+    res.status(500).json({
+      error: "Não foi possível atualizar o usuário.",
+    });
+  }
+});
+
+
+
+
+
+
+
+
+// Bloqueia ou desbloqueia um usuário no Firebase Authentication.
+app.patch(
+  "/api/admin/users/:uid/status",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      const uid = String(req.params.uid || "").trim();
+      const disabled = req.body?.disabled;
+
+      if (!uid) {
+        res.status(400).json({
+          error: "UID do usuário não informado.",
+        });
+        return;
+      }
+
+      if (typeof disabled !== "boolean") {
+        res.status(400).json({
+          error: "O campo disabled deve ser true ou false.",
+        });
+        return;
+      }
+
+      if (uid === res.locals.adminUid && disabled) {
+        res.status(400).json({
+          error: "O administrador não pode bloquear a própria conta.",
+        });
+        return;
+      }
+
+      const userDoc = await getAdminDb()
+        .collection("users")
+        .doc(uid)
+        .get();
+
+      if (!userDoc.exists) {
+        res.status(404).json({
+          error: "Usuário não encontrado no Firestore.",
+        });
+        return;
+      }
+
+      const updatedAuthUser = await getAdminAuth().updateUser(uid, {
+        disabled,
+      });
+
+      await getAdminDb()
+        .collection("users")
+        .doc(uid)
+        .set(
+          {
+            disabled,
+            updatedAt:
+              admin.firestore.FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+
+      await getAdminDb()
+        .collection("admin_logs")
+        .add({
+          type: disabled
+            ? "user_blocked"
+            : "user_unblocked",
+          adminUid: res.locals.adminUid,
+          targetUserUid: uid,
+          disabled,
+          createdAt:
+            admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+      res.json({
+        success: true,
+        user: {
+          uid: updatedAuthUser.uid,
+          email: updatedAuthUser.email || "",
+          displayName: updatedAuthUser.displayName || "Usuário",
+          disabled: updatedAuthUser.disabled,
+        },
+      });
+    } catch (error: any) {
+      console.error(
+        "Erro ao alterar bloqueio do usuário:",
+        error
+      );
+
+      const errorCode =
+        typeof error?.code === "string"
+          ? error.code
+          : "";
+
+      if (errorCode === "auth/user-not-found") {
+        res.status(404).json({
+          error:
+            "Usuário não encontrado no Firebase Authentication.",
+        });
+        return;
+      }
+
+      res.status(500).json({
+        error:
+          "Não foi possível alterar o status do usuário.",
+      });
+    }
+  }
+);
+
+
+
+
+
+
+// Retorna estatísticas reais para o dashboard administrativo.
+app.get("/api/admin/stats", requireAdmin, async (req, res) => {
+  try {
+    const db = getAdminDb();
+
+    const now = new Date();
+
+    const startOfMonth = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      1
+    );
+
+    const startOfToday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
+    );
+
+    const [
+      usersSnapshot,
+      paymentsSnapshot,
+      approvedPaymentsSnapshot,
+    ] = await Promise.all([
+      db.collection("users").get(),
+
+      db
+        .collection("payments")
+        .where(
+          "creditedAt",
+          ">=",
+          admin.firestore.Timestamp.fromDate(startOfMonth)
+        )
+        .get(),
+
+      db
+        .collection("payments")
+        .where("status", "==", "credited")
+        .get(),
+    ]);
+
+    let totalCredits = 0;
+    let activeUsers = 0;
+    let blockedUsers = 0;
+    let usersCreatedToday = 0;
+
+    usersSnapshot.docs.forEach((userDoc) => {
+      const data = userDoc.data();
+
+      totalCredits +=
+        typeof data.credits === "number"
+          ? data.credits
+          : 0;
+
+      if (data.disabled === true) {
+        blockedUsers++;
+      } else {
+        activeUsers++;
+      }
+
+      if (
+        typeof data.createdAt?.toDate === "function" &&
+        data.createdAt.toDate() >= startOfToday
+      ) {
+        usersCreatedToday++;
+      }
+    });
+
+    let monthlyRevenue = 0;
+
+    paymentsSnapshot.docs.forEach((paymentDoc) => {
+      const data = paymentDoc.data();
+
+      if (data.status === "credited") {
+        monthlyRevenue += Number(data.amount || 0);
+      }
+    });
+
+    let totalRevenue = 0;
+    let totalCreditsSold = 0;
+
+    approvedPaymentsSnapshot.docs.forEach((paymentDoc) => {
+      const data = paymentDoc.data();
+
+      totalRevenue += Number(data.amount || 0);
+      totalCreditsSold += Number(data.credits || 0);
+    });
+
+    res.json({
+      success: true,
+      stats: {
+        totalUsers: usersSnapshot.size,
+        activeUsers,
+        blockedUsers,
+        usersCreatedToday,
+        totalCredits,
+        totalCreditsSold,
+        monthlyRevenue,
+        totalRevenue,
+      },
+    });
+  } catch (error) {
+    console.error(
+      "Erro ao carregar estatísticas administrativas:",
+      error
+    );
+
+    res.status(500).json({
+      error:
+        "Não foi possível carregar as estatísticas administrativas.",
+    });
+  }
+});
+
+
+
+
+
+
+
+// Cria o checkout de doação no Mercado Pago.
+app.post("/api/donations/create-preference", async (req, res) => {
+  try {
+    const amount = Number(req.body?.amount);
+
+    if (
+      !Number.isFinite(amount) ||
+      amount < 1 ||
+      amount > 10000
+    ) {
+      res.status(400).json({
+        error:
+          "Informe um valor de doação entre R$ 1,00 e R$ 10.000,00.",
+      });
+      return;
+    }
+
+    const normalizedAmount = Number(amount.toFixed(2));
+
+    const appUrl = process.env.APP_URL?.replace(/\/+$/, "");
+
+    if (!appUrl) {
+      throw new Error(
+        "APP_URL não configurada nas variáveis de ambiente."
+      );
+    }
+
+    const preference = new Preference(mercadoPagoClient);
+
+    const result = await preference.create({
+      body: {
+        items: [
+          {
+            id: `donation-${Date.now()}`,
+            title: "Doação — Manual Católico",
+            description:
+              "Contribuição voluntária para manutenção do Manual Católico.",
+            quantity: 1,
+            unit_price: normalizedAmount,
+            currency_id: "BRL",
+          },
+        ],
+
+        metadata: {
+          type: "donation",
+          amount: normalizedAmount,
+        },
+
+        back_urls: {
+          success: `${appUrl}/?donation=success`,
+          failure: `${appUrl}/?donation=failure`,
+          pending: `${appUrl}/?donation=pending`,
+        },
+
+        notification_url: `${appUrl}/api/mercadopago/webhook`,
+      },
+    });
+
+    if (!result.id || !result.init_point) {
+      throw new Error(
+        "O Mercado Pago não retornou o endereço do pagamento."
+      );
+    }
+
+    res.status(201).json({
+      success: true,
+      preferenceId: result.id,
+      checkoutUrl: result.init_point,
+    });
+  } catch (error) {
+    console.error(
+      "Erro ao criar doação no Mercado Pago:",
+      error
+    );
+
+    res.status(500).json({
+      error:
+        "Não foi possível iniciar a doação no Mercado Pago.",
+    });
+  }
+});
+
+
+
+
+  // Cria o checkout para compra de créditos no Mercado Pago.
+  app.post("/api/payments/create-preference", async (req, res) => {
+    try {
+      const authorization = req.headers.authorization || "";
+      const match = authorization.match(/^Bearer\s+(.+)$/i);
+
+      if (!match) {
+        res.status(401).json({
+          error: "Token de autenticação não informado.",
+        });
+        return;
+      }
+
+      const decodedToken = await getAdminAuth().verifyIdToken(match[1]);
+
+
+const rawPlanId =
+  typeof req.body?.planId === "string"
+    ? req.body.planId
+    : typeof req.body?.plan === "string"
+      ? req.body.plan
+      : "";
+
+const requestedPlanId = rawPlanId.trim().toLowerCase();
+
+
+
+      if (!(requestedPlanId in MERCADO_PAGO_PLANS)) {
+        res.status(400).json({
+          error: "Plano inválido. Escolha o plano prata ou ouro.",
+        });
+        return;
+      }
+
+      const planId = requestedPlanId as MercadoPagoPlanId;
+      const selectedPlan = MERCADO_PAGO_PLANS[planId];
+
+      const appUrl = process.env.APP_URL?.replace(/\/+$/, "");
+
+      if (!appUrl) {
+        throw new Error(
+          "APP_URL não configurada nas variáveis de ambiente."
+        );
+      }
+
+      const preference = new Preference(mercadoPagoClient);
+
+      const result = await preference.create({
+        body: {
+          items: [
+            {
+              id: selectedPlan.id,
+              title: selectedPlan.title,
+              quantity: 1,
+              unit_price: selectedPlan.price,
+              currency_id: "BRL",
+            },
+          ],
+
+          external_reference: decodedToken.uid,
+
+          metadata: {
+            userId: decodedToken.uid,
+            planId: selectedPlan.id,
+            credits: selectedPlan.credits,
+          },
+
+          back_urls: {
+            success: `${appUrl}/?payment=success`,
+            failure: `${appUrl}/?payment=failure`,
+            pending: `${appUrl}/?payment=pending`,
+          },
+
+          notification_url: `${appUrl}/api/mercadopago/webhook`,
+
+          
+
+
+
+
+
+
+        },
+      });
+
+
+
+
+
+      if (!result.id || !result.init_point) {
+        throw new Error(
+          "O Mercado Pago não retornou os dados do checkout."
+        );
+      }
+
+      res.status(201).json({
+        success: true,
+        preferenceId: result.id,
+        checkoutUrl: result.init_point,
+        plan: {
+          id: selectedPlan.id,
+          title: selectedPlan.title,
+          price: selectedPlan.price,
+          credits: selectedPlan.credits,
+        },
+      });
+    } catch (error: any) {
+      console.error(
+        "Erro ao criar preferência no Mercado Pago:",
+        error
+      );
+
+      const isAuthError =
+        typeof error?.code === "string" &&
+        error.code.startsWith("auth/");
+
+      res.status(isAuthError ? 401 : 500).json({
+        error: isAuthError
+          ? "Token de autenticação inválido ou expirado."
+          : "Não foi possível criar o pagamento no Mercado Pago.",
+      });
+    }
+  });
+
+
+
+
+
+// Recebe a confirmação do Mercado Pago e libera os créditos comprados.
+app.post(
+  "/api/mercadopago/webhook",
+  validateMercadoPagoWebhook,
+  async (req, res) => {
+  const paymentId =
+    req.body?.data?.id ||
+    req.body?.id ||
+    req.query?.id ||
+    req.query?.["data.id"];
+
+  const paymentIdString = paymentId ? String(paymentId) : "";
+
+  try {
+    // Registra toda chamada recebida do Mercado Pago.
+    await getAdminDb().collection("webhook_logs").add({
+      provider: "mercado_pago",
+      paymentId: paymentIdString || null,
+      body: req.body || {},
+      query: req.query || {},
+      headers: {
+        userAgent: req.headers["user-agent"] || null,
+        contentType: req.headers["content-type"] || null,
+      },
+      receivedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    if (!paymentIdString) {
+      res.status(200).json({
+        received: true,
+        message: "Notificação recebida sem identificação de pagamento.",
+      });
+      return;
+    }
+
+    const paymentClient = new Payment(mercadoPagoClient);
+
+    // Consulta diretamente o Mercado Pago.
+    // Não confia somente nas informações recebidas pelo webhook.
+    const paymentInfo = await paymentClient.get({
+      id: paymentIdString,
+    });
+
+    const metadata = paymentInfo.metadata || {};
+
+    const userId = String(
+      metadata.userId ||
+        metadata.user_id ||
+        paymentInfo.external_reference ||
+        ""
+    ).trim();
+
+    const receivedPlanId = String(
+      metadata.planId ||
+        metadata.plan_id ||
+        ""
+    )
+      .trim()
+      .toLowerCase();
+
+    const paymentRef = getAdminDb()
+      .collection("payments")
+      .doc(paymentIdString);
+
+    if (paymentInfo.status !== "approved") {
+      await paymentRef.set(
+        {
+          paymentId: paymentIdString,
+          userId,
+          planId: receivedPlanId,
+          status: String(paymentInfo.status || "unknown"),
+          amount: Number(paymentInfo.transaction_amount || 0),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      res.status(200).json({
+        received: true,
+        status: paymentInfo.status,
+      });
+      return;
+    }
+
+    if (!(receivedPlanId in MERCADO_PAGO_PLANS)) {
+      await paymentRef.set(
+        {
+          paymentId: paymentIdString,
+          userId,
+          planId: receivedPlanId,
+          status: "ignored_invalid_plan",
+          amount: Number(paymentInfo.transaction_amount || 0),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      res.status(200).json({
+        received: true,
+        ignored: true,
+        reason: "invalid_plan",
+      });
+      return;
+    }
+
+    const planId = receivedPlanId as MercadoPagoPlanId;
+    const selectedPlan = MERCADO_PAGO_PLANS[planId];
+    const paidAmount = Number(paymentInfo.transaction_amount || 0);
+
+    if (!userId) {
+      await paymentRef.set(
+        {
+          paymentId: paymentIdString,
+          planId,
+          status: "ignored_missing_user",
+          amount: paidAmount,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      res.status(200).json({
+        received: true,
+        ignored: true,
+        reason: "missing_user",
+      });
+      return;
+    }
+
+    if (paidAmount !== selectedPlan.price) {
+      await paymentRef.set(
+        {
+          paymentId: paymentIdString,
+          userId,
+          planId,
+          status: "ignored_invalid_amount",
+          expectedAmount: selectedPlan.price,
+          paidAmount,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      res.status(200).json({
+        received: true,
+        ignored: true,
+        reason: "invalid_amount",
+      });
+      return;
+    }
+
+    const userRef = getAdminDb()
+      .collection("users")
+      .doc(userId);
+
+    await getAdminDb().runTransaction(async (transaction) => {
+      const paymentDoc = await transaction.get(paymentRef);
+
+      if (
+        paymentDoc.exists &&
+        paymentDoc.data()?.status === "credited"
+      ) {
+        return;
+      }
+
+      const userDoc = await transaction.get(userRef);
+
+      if (!userDoc.exists) {
+        transaction.set(
+          paymentRef,
+          {
+            paymentId: paymentIdString,
+            userId,
+            planId,
+            credits: selectedPlan.credits,
+            amount: paidAmount,
+            status: "user_not_found",
+            updatedAt:
+              admin.firestore.FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+
+        return;
+      }
+
+      transaction.update(userRef, {
+        credits: admin.firestore.FieldValue.increment(
+          selectedPlan.credits
+        ),
+        plan: planId,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      transaction.set(
+        paymentRef,
+        {
+          paymentId: paymentIdString,
+          userId,
+          planId,
+          credits: selectedPlan.credits,
+          amount: paidAmount,
+          mercadoPagoStatus: paymentInfo.status,
+          status: "credited",
+          creditedAt:
+            admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    });
+
+    res.status(200).json({
+      received: true,
+      success: true,
+    });
+  } catch (error: any) {
+    console.error(
+      "Erro no webhook do Mercado Pago:",
+      error
+    );
+
+    try {
+      await getAdminDb().collection("webhook_errors").add({
+        provider: "mercado_pago",
+        paymentId: paymentIdString || null,
+        message: error?.message || String(error),
+        stack: error?.stack || null,
+        body: req.body || {},
+        query: req.query || {},
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } catch (logError) {
+      console.error(
+        "Erro ao salvar webhook_errors:",
+        logError
+      );
+    }
+
+    res.status(500).json({
+      received: false,
+      error: "Erro ao processar a confirmação do pagamento.",
+    });
+  }
+});
+
+  
+
+
+
+
+  // 1. Chat with Irmão Teófilo
+  // Cada pergunta consome 5 créditos confirmados no Firestore.
+  app.post("/api/chat", async (req, res) => {
+    try {
+      const authorization = req.headers.authorization || "";
+      const match = authorization.match(/^Bearer\s+(.+)$/i);
+
+      if (!match) {
+        res.status(401).json({
+          error: "Token de autenticação não informado.",
+        });
+        return;
+      }
+
+      const decodedToken = await getAdminAuth().verifyIdToken(match[1]);
+
+      const { messages } = req.body;
+
+      if (!messages || !Array.isArray(messages)) {
+        res.status(400).json({
+          error: "O corpo da requisição deve conter uma lista de mensagens.",
+        });
+        return;
+      }
+
+      const lastMessage = messages[messages.length - 1];
+
+      if (
+        !lastMessage ||
+        typeof lastMessage.content !== "string" ||
+        !lastMessage.content.trim()
+      ) {
+        res.status(400).json({
+          error: "A última mensagem é inválida.",
+        });
+        return;
+      }
+
+      const userRef = getAdminDb()
+        .collection("users")
+        .doc(decodedToken.uid);
+
+      let remainingCredits = 0;
+
+      await getAdminDb().runTransaction(async (transaction) => {
+        const userDoc = await transaction.get(userRef);
+
+        if (!userDoc.exists) {
+          throw new Error("USER_PROFILE_NOT_FOUND");
+        }
+
+        const currentCredits = Number(userDoc.data()?.credits || 0);
+
+        if (currentCredits < CREDITS_PER_QUESTION) {
+          throw new Error("INSUFFICIENT_CREDITS");
+        }
+
+        remainingCredits = currentCredits - CREDITS_PER_QUESTION;
+
+        transaction.update(userRef, {
+          credits: remainingCredits,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        const logRef = userRef.collection("activityLogs").doc();
+
+        transaction.set(logRef, {
+          type: "pergunta_ia",
+          description: "Pergunta enviada ao Irmão Teófilo",
+          amount: CREDITS_PER_QUESTION,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+
+      const client = getGeminiClient();
+
+      const history = messages.slice(0, -1).map((msg: any) => ({
+        role: msg.role === "assistant" ? "model" : "user",
+        parts: [
+          {
+            text:
+              typeof msg.content === "string"
+                ? msg.content
+                : "",
+          },
+        ],
+      }));
+
+      try {
+        const response = await callWithRetry(async () => {
+          const chat = client.chats.create({
+            model: "gemini-3.5-flash",
+            config: {
+              systemInstruction: SYSTEM_INSTRUCTION,
+              temperature: 0.7,
+            },
+            history,
+          });
+
+          return await chat.sendMessage({
+            message: lastMessage.content.trim(),
+          });
+        });
+
+        res.json({
+          content: response.text,
+          role: "assistant",
+          creditsConsumed: CREDITS_PER_QUESTION,
+          remainingCredits,
+        });
+      } catch (geminiError: any) {
+        console.error(
+          "Erro no chat com Gemini, utilizando resposta alternativa:",
+          geminiError
+        );
+
+        const fallbackMsg = `Fraternalmente lhe peço desculpas. A nossa inteligência virtual está passando por um momento de grande fluxo de consultas dos fiéis.
+
+Gostaria de lhe partilhar um pensamento consolador de São Padre Pio neste momento:
+
+*"Reze, espere e não se preocupe. A preocupação é inútil. Deus é misericordioso e ouvirá a sua oração."*
+
+Se desejar, tente refazer sua pergunta mais tarde. Enquanto isso, você pode consultar a Liturgia do Dia, o Santo do Dia ou reservar alguns instantes para oração pessoal.
+
+Que a paz de Nosso Senhor Jesus Cristo permaneça com você hoje e sempre!
+
+*Em união de orações,*
+*Irmão Teófilo*`;
+
+        res.json({
+          content: fallbackMsg,
+          role: "assistant",
+          creditsConsumed: CREDITS_PER_QUESTION,
+          remainingCredits,
+          fallback: true,
+        });
+      }
+    } catch (error: any) {
+      console.error("Erro ao processar pergunta do chat:", error);
+
+      if (error?.message === "INSUFFICIENT_CREDITS") {
+        res.status(402).json({
+          error: "Créditos insuficientes.",
+          requiredCredits: CREDITS_PER_QUESTION,
+        });
+        return;
+      }
+
+      if (error?.message === "USER_PROFILE_NOT_FOUND") {
+        res.status(404).json({
+          error: "Perfil do usuário não encontrado.",
+        });
+        return;
+      }
+
+      const isAuthError =
+        typeof error?.code === "string" &&
+        error.code.startsWith("auth/");
+
+      res.status(isAuthError ? 401 : 500).json({
+        error: isAuthError
+          ? "Token de autenticação inválido ou expirado."
+          : "Não foi possível processar sua pergunta.",
+      });
+    }
+  });
+
+
+
+
+
+  
   // 2. Santo do Dia (Saint of the Day) Endpoint
   app.post("/api/santo-do-dia", async (req, res) => {
     const { date } = req.body; // e.g. "2026-07-08"
@@ -812,6 +2380,7 @@ Certifique-se de que o JSON seja estritamente válido e retorne apenas o JSON, s
     }
   });
 
+
   // Vite setup for development and production static serving
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
@@ -822,15 +2391,78 @@ Certifique-se de que o JSON seja estritamente válido e retorne apenas o JSON, s
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
-    app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+
+
+
+
+
+
+app.get("/api/firestore-test", async (req, res) => {
+  if (process.env.NODE_ENV === "production") {
+    res.status(404).json({
+      error: "Rota da API não encontrada.",
+      requestId: res.locals.requestId,
+    });
+    return;
+  }
+
+  try {
+    const db = getAdminDb();
+
+    await db.collection("_connection_test").doc("status").set(
+      {
+        connected: true,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+
+    res.json({
+      status: "ok",
+      message: "Firestore conectado com sucesso.",
+    });
+  } catch (error: any) {
+    console.error("Erro no teste do Firestore:", error);
+
+    res.status(500).json({
+      status: "error",
+      message: "Falha ao conectar com o Firestore.",
+      error: error?.message || String(error),
     });
   }
+});
+
+
+
+// Bloqueia rotas de API inexistentes sem revelar informações do servidor.
+app.use("/api", (req, res) => {
+  res.status(404).json({
+    error: "Rota da API não encontrada.",
+    requestId: res.locals.requestId,
+  });
+});
+
+
+app.get("*", (req, res, next) => {
+  if (req.path.startsWith("/api/")) {
+    return next();
+  }
+
+  res.sendFile(path.join(distPath, "index.html"));
+});
+
+    
+  }
+  applySecurityErrorHandler(app);
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on port ${PORT}`);
   });
 }
 
-startServer();
+startServer().catch((error) => {
+  console.error("Falha ao iniciar o servidor:", error);
+});
+
+export default app;
 
