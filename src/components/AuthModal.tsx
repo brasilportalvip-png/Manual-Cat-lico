@@ -1,9 +1,15 @@
 import React, { useState } from "react";
+
+
 import {
   createUserWithEmailAndPassword,
+  sendEmailVerification,
   signInWithEmailAndPassword,
+  signOut,
   updateProfile,
 } from "firebase/auth";
+
+
 import {
   Eye,
   EyeOff,
@@ -17,6 +23,35 @@ interface AuthModalProps {
   onClose?: () => void;
 }
 
+
+
+
+
+function getOrCreateDeviceId(): string {
+  const storageKey = "manual_catolico_device_id";
+
+  const existingDeviceId = localStorage.getItem(storageKey);
+
+  if (existingDeviceId) {
+    return existingDeviceId;
+  }
+
+  const newDeviceId =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random()
+          .toString(36)
+          .slice(2)}`;
+
+  localStorage.setItem(storageKey, newDeviceId);
+
+  return newDeviceId;
+}
+
+
+
+
+
 export default function AuthModal({ onClose }: AuthModalProps) {
   const [mode, setMode] = useState<"login" | "register">("register");
   const [name, setName] = useState("");
@@ -24,12 +59,135 @@ export default function AuthModal({ onClose }: AuthModalProps) {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+const [error, setError] = useState("");
+const [success, setSuccess] = useState("");
+
+// Controla a exibição do botão de reenviar confirmação
+const [showResendVerification, setShowResendVerification] =
+  useState(false);
+
+// Controla o carregamento enquanto o e-mail é reenviado
+const [resendingVerification, setResendingVerification] =
+  useState(false);
+
+
+
+
+
+
+
+
+
+const handleResendVerification = async () => {
+  setError("");
+  setSuccess("");
+
+  if (!email.trim()) {
+    setError("Digite seu e-mail para reenviar a confirmação.");
+    return;
+  }
+
+  if (!password) {
+    setError("Digite sua senha para reenviar a confirmação.");
+    return;
+  }
+
+  setResendingVerification(true);
+
+  try {
+    // Entra temporariamente na conta
+    const result = await signInWithEmailAndPassword(
+      auth,
+      email.trim(),
+      password
+    );
+
+    // Atualiza as informações do usuário
+    await result.user.reload();
+
+    // Caso o e-mail já tenha sido confirmado
+    if (result.user.emailVerified) {
+      setShowResendVerification(false);
+
+      setSuccess(
+        "Seu e-mail já está confirmado. Clique em Entrar novamente."
+      );
+
+      await signOut(auth);
+      return;
+    }
+
+    // Define o idioma do e-mail enviado pelo Firebase
+    auth.languageCode = "pt-BR";
+
+    // Envia um novo link de confirmação
+    await sendEmailVerification(result.user);
+
+    // Encerra a sessão temporária
+    await signOut(auth);
+
+    setSuccess(
+      "Um novo link de confirmação foi enviado. Verifique sua caixa de entrada, Spam, Lixo eletrônico e Promoções."
+    );
+
+    setShowResendVerification(false);
+  } catch (err: any) {
+    console.error("Erro ao reenviar confirmação:", err);
+
+    switch (err?.code) {
+      case "auth/invalid-credential":
+      case "auth/wrong-password":
+      case "auth/user-not-found":
+        setError(
+          "E-mail ou senha incorretos. Confira os dados e tente novamente."
+        );
+        break;
+
+      case "auth/too-many-requests":
+        setError(
+          "Foram realizadas muitas tentativas. Aguarde alguns minutos antes de tentar novamente."
+        );
+        break;
+
+      case "auth/network-request-failed":
+        setError(
+          "Não foi possível conectar. Verifique sua internet e tente novamente."
+        );
+        break;
+
+      default:
+        setError(
+          "Não foi possível reenviar o e-mail de confirmação. Tente novamente."
+        );
+    }
+  } finally {
+  if (auth.currentUser) {
+    await signOut(auth);
+  }
+
+  setResendingVerification(false);
+}
+};
+
+
+
+
+
+
+
+
+
+
+
+
 
   const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setLoading(true);
+  e.preventDefault();
+
+  setError("");
+  setSuccess("");
+  setShowResendVerification(false);
+  setLoading(true);
 
     try {
       if (mode === "register") {
@@ -49,42 +207,96 @@ export default function AuthModal({ onClose }: AuthModalProps) {
           displayName: name.trim(),
         });
 
-        const idToken = await result.user.getIdToken();
+        
 
-        const createUserResponse = await fetch("/api/users/create", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            displayName: name.trim(),
-          }),
-        });
+await sendEmailVerification(result.user);
 
-        if (!createUserResponse.ok) {
-          const errorText = await createUserResponse.text();
+await signOut(auth);
 
-          console.error(
-            "Erro ao criar perfil no Firestore:",
-            errorText
-          );
+setSuccess(
+  "Conta criada. Enviamos um link de confirmação para seu e-mail. Confirme o endereço antes de entrar."
+);
 
-          throw new Error(
-            "Erro ao criar perfil no Firestore."
-          );
-        }
-      } else {
-        await signInWithEmailAndPassword(
-          auth,
-          email,
-          password
-        );
-      }
+setMode("login");
+setPassword("");
+setLoading(false);
+return;
 
-      if (onClose) {
-        onClose();
-      }
+
+
+
+} else {
+  const result = await signInWithEmailAndPassword(
+    auth,
+    email,
+    password
+  );
+
+  
+
+
+
+await result.user.reload();
+
+if (!result.user.emailVerified) {
+  setError(
+    "Seu e-mail ainda não foi confirmado. Verifique sua caixa de entrada, Spam, Lixo eletrônico ou Promoções."
+  );
+
+  // Mostra o botão de reenviar confirmação
+  setShowResendVerification(true);
+
+  // Encerra a sessão porque o e-mail ainda não foi confirmado
+  await signOut(auth);
+
+  setLoading(false);
+  return;
+}
+
+// Caso esteja confirmado, esconde o botão
+setShowResendVerification(false);
+
+
+
+
+
+
+  const idToken = await result.user.getIdToken(true);
+
+  const createUserResponse = await fetch("/api/users/create", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    
+
+
+
+body: JSON.stringify({
+  displayName: result.user.displayName || "",
+  deviceId: getOrCreateDeviceId(),
+  browser: navigator.userAgent,
+}),
+
+
+
+
+
+  });
+
+  if (!createUserResponse.ok) {
+    throw new Error("Erro ao sincronizar o perfil.");
+  }
+}
+
+if (onClose) {
+  onClose();
+}
+
+
+
+
     } catch (err: any) {
       setError(
         "Não foi possível continuar. Verifique os dados e tente novamente."
@@ -97,14 +309,16 @@ export default function AuthModal({ onClose }: AuthModalProps) {
   };
 
   const changeMode = () => {
-    setMode((currentMode) =>
-      currentMode === "register" ? "login" : "register"
-    );
+  setMode((currentMode) =>
+    currentMode === "register" ? "login" : "register"
+  );
 
-    setError("");
-    setPassword("");
-    setShowPassword(false);
-  };
+  setError("");
+  setSuccess("");
+  setPassword("");
+  setShowPassword(false);
+  setShowResendVerification(false);
+};
 
   return (
     <div className="fixed inset-0 z-[99999] flex items-center justify-center overflow-y-auto bg-black/85 px-3 py-4 backdrop-blur-sm sm:px-5 sm:py-6">
@@ -147,12 +361,18 @@ export default function AuthModal({ onClose }: AuthModalProps) {
           <div className="mt-6 grid grid-cols-2 rounded-2xl border border-stone-200 bg-stone-100 p-1">
             <button
               type="button"
-              onClick={() => {
-                setMode("register");
-                setError("");
-                setPassword("");
-                setShowPassword(false);
-              }}
+              
+
+onClick={() => {
+  setMode("register");
+  setError("");
+  setSuccess("");
+  setPassword("");
+  setShowPassword(false);
+  setShowResendVerification(false);
+}}
+
+
               className={`rounded-xl px-3 py-2.5 text-sm font-bold transition-all ${
                 mode === "register"
                   ? "bg-white text-amber-800 shadow-sm"
@@ -165,11 +385,13 @@ export default function AuthModal({ onClose }: AuthModalProps) {
             <button
               type="button"
               onClick={() => {
-                setMode("login");
-                setError("");
-                setPassword("");
-                setShowPassword(false);
-              }}
+  setMode("login");
+  setError("");
+  setSuccess("");
+  setPassword("");
+  setShowPassword(false);
+  setShowResendVerification(false);
+}}
               className={`rounded-xl px-3 py-2.5 text-sm font-bold transition-all ${
                 mode === "login"
                   ? "bg-white text-amber-800 shadow-sm"
@@ -292,14 +514,44 @@ export default function AuthModal({ onClose }: AuthModalProps) {
               </div>
             </div>
 
-            {error && (
-              <p
-                role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
-              >
-                {error}
-              </p>
-            )}
+
+
+            
+{error && (
+  <p
+    role="alert"
+    className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
+  >
+    {error}
+  </p>
+)}
+
+{mode === "login" && showResendVerification && (
+  <button
+    type="button"
+    onClick={handleResendVerification}
+    disabled={resendingVerification || loading}
+    className="min-h-12 w-full rounded-xl border-2 border-amber-500 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900 transition-all hover:bg-amber-100 disabled:pointer-events-none disabled:opacity-60 sm:min-h-14 sm:text-base"
+  >
+    {resendingVerification
+      ? "Reenviando confirmação..."
+      : "Reenviar e-mail de confirmação"}
+  </button>
+)}
+
+
+
+
+
+{success && (
+  <p
+    role="status"
+    className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm font-medium text-green-700"
+  >
+    {success}
+  </p>
+)}
+
 
             <button
               type="submit"

@@ -16,9 +16,11 @@ import {
   FileText,
   Bookmark,
   Share2,
-  Home,
+   Home,
   User,
-  Gift
+  Gift,
+  Menu,
+  X
 } from "lucide-react";
 import TeofiloChat from "./components/TeofiloChat";
 import HomeDashboard from "./components/HomeDashboard";
@@ -26,7 +28,7 @@ import UserProfile from "./components/UserProfile";
 import Donations from "./components/Donations";
 import AdminPanel from "./components/AdminPanel";
 import { TRADITIONAL_PRAYERS } from "./data/prayers";
-import { BLOG_POSTS } from "./data/blog";
+
 import { Saint, Liturgy, StudyGuide, TraditionalPrayer, BlogPost, AdminConfig, UserLog } from "./types";
 import { onAuthStateChanged, signOut, User as FirebaseUser } from "firebase/auth";
 import { auth } from "./firebase";
@@ -35,6 +37,7 @@ import AuthModal from "./components/AuthModal";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>("home");
+const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
   const [chatPrompt, setChatPrompt] = useState<string>("");
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -44,14 +47,25 @@ const [showAuthModal, setShowAuthModal] = useState(false);
 
 useEffect(() => {
   const unsubscribe = onAuthStateChanged(auth, async (user) => {
-setFirebaseUser(user);
-    setAuthChecked(true);
-    setShowAuthModal(!user);
 
-    if (!user) {
-      setUserProfile(null);
-      return;
-    }
+
+
+setFirebaseUser(user);
+setAuthChecked(true);
+
+const userCanEnter = Boolean(
+  user && user.emailVerified
+);
+
+setShowAuthModal(!userCanEnter);
+
+if (!userCanEnter) {
+  setUserProfile(null);
+  return;
+}
+
+
+
 
     try {
       const idToken = await user.getIdToken();
@@ -174,40 +188,17 @@ useEffect(() => {
       costPerQuestion: 5,
       package50Price: 49,
 package100Price: 120,
-package200Price: 120,
+package200Price: 200,
       isAutoApprovalEnabled: false,
       seoTitleDefault: "Manual Católico - Orações, Liturgia e Inteligência Artificial",
       seoDescDefault: "Consulte a Bíblia, Catecismo e converse com o Irmão Teófilo."
     };
   });
 
-  const [blogPosts, setBlogPosts] = useState<BlogPost[]>(() => {
-    return BLOG_POSTS;
-  });
+  
 
-  const [draftArticles, setDraftArticles] = useState<BlogPost[]>(() => {
-    return [
-      {
-        id: "vida-contemplativa-teresinha",
-        title: "A Pequena Via de Santa Teresinha do Menino Jesus",
-        category: "Santos",
-        summary: "Como atingir a santidade através das pequenas coisas do cotidiano, com amor extraordinário e abandono filial.",
-        content: `Santa Teresinha do Menino Jesus, conhecida também como a Santa da Pequena Via, revolucionou a espiritualidade moderna ao mostrar que a santidade não está reservada apenas para aqueles que realizam grandes feitos heroicos, mas sim para quem realiza cada pequena ação do dia a dia com um amor extraordinário.
 
-### O que é a Pequena Via?
-Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de infância espiritual. Teresinha reconhecia a sua pequenez espiritual e, em vez de desanimar, lançava-se com total confiança nos braços de Jesus, como uma criança que se deixa carregar pelo pai.
 
-### Práticas diárias da Pequena Via:
-1. **Fazer o bem em silêncio**: Sorria para aquela pessoa difícil ou faça um favor sem esperar nenhum agradecimento.
-2. **Oferecer pequenos sacrifícios**: Ofereça o cansaço do trabalho ou um pequeno contratempo pela conversão dos pecadores.
-3. **Confiança cega no Amor**: Não desanime com suas quedas diárias. Peça perdão e recomece imediatamente com alegria.`,
-        readTime: "4 min de leitura",
-        author: "Irmão Teófilo (Sugerido via IA)",
-        date: "08 de Julho, 2026",
-        imageUrl: "https://images.unsplash.com/photo-1544427920-c49ccfb85579?auto=format&fit=crop&q=80&w=600"
-      }
-    ];
-  });
 
   // Local storage persistence side-effects
   
@@ -244,19 +235,7 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
     addLog("doacao", `Doação de caridade no valor de R$ ${amount.toFixed(2)} recebida pelo apostolado`, undefined);
   };
 
-  const handleApproveArticle = (id: string) => {
-    const article = draftArticles.find(a => a.id === id);
-    if (article) {
-      setBlogPosts(prev => [article, ...prev]);
-      setDraftArticles(prev => prev.filter(a => a.id !== id));
-      addLog("sistema", `Artigo "${article.title}" aprovado e publicado`);
-    }
-  };
-
-  const handleRejectArticle = (id: string) => {
-    setDraftArticles(prev => prev.filter(a => a.id !== id));
-    addLog("sistema", `Rascunho de artigo rejeitado pelo administrador`);
-  };
+  
 
   const handleRemoveFavorite = (id: string) => {
     setFavorites(prev => prev.filter(p => p.id !== id));
@@ -276,29 +255,204 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
   };
 
   // States for dynamic data fetching
-  const [santoDate, setSantoDate] = useState<string>(new Date().toISOString().split("T")[0]);
-  const [santo, setSanto] = useState<Saint | null>(null);
-  const [loadingSanto, setLoadingSanto] = useState<boolean>(false);
+  const [santoDate, setSantoDate] = useState<string>(
+  new Date().toISOString().split("T")[0]
+);
+const [santo, setSanto] = useState<Saint | null>(null);
+const [loadingSanto, setLoadingSanto] = useState<boolean>(false);
+const [santoError, setSantoError] = useState<string | null>(null);
 
   const [liturgiaDate, setLiturgiaDate] = useState<string>(new Date().toISOString().split("T")[0]);
-  const [liturgia, setLiturgia] = useState<Liturgy | null>(null);
-  const [loadingLiturgia, setLoadingLiturgia] = useState<boolean>(false);
+  
+const [liturgia, setLiturgia] = useState<Liturgy | null>(null);
+const [loadingLiturgia, setLoadingLiturgia] = useState<boolean>(false);
+const [liturgiaError, setLiturgiaError] = useState<string | null>(null);
 
   // States for studies
   const [studyTopic, setStudyTopic] = useState<string>("Sacramentos");
-  const [studyGuide, setStudyGuide] = useState<StudyGuide | null>(null);
-  const [loadingStudy, setLoadingStudy] = useState<boolean>(false);
+const [studyGuide, setStudyGuide] = useState<StudyGuide | null>(null);
+const [loadingStudy, setLoadingStudy] = useState<boolean>(false);
+const [studyError, setStudyError] = useState<string | null>(null);
 
   // Search and filter states
   const [prayerSearch, setPrayerSearch] = useState<string>("");
   const [selectedPrayerCategory, setSelectedPrayerCategory] = useState<string>("Todos");
   const [selectedPrayer, setSelectedPrayer] = useState<TraditionalPrayer | null>(null);
 
-  const [blogSearch, setBlogSearch] = useState<string>("");
-  const [selectedBlogPost, setSelectedBlogPost] = useState<BlogPost | null>(null);
+  
 
-  // Dynamic SEO Title, Meta Description and Schema.org JSON-LD structured data injection
-  useEffect(() => {
+
+const [blogSearch, setBlogSearch] = useState<string>("");
+
+const [selectedBlogPost, setSelectedBlogPost] =
+  useState<BlogPost | null>(null);
+
+const [publishedBlogPosts, setPublishedBlogPosts] =
+  useState<BlogPost[]>([]);
+
+const [loadingPublishedBlogPosts, setLoadingPublishedBlogPosts] =
+  useState<boolean>(true);
+
+
+
+const [publishedBlogPostsError, setPublishedBlogPostsError] =
+  useState<string | null>(null);
+
+const [loadingSelectedBlogPost, setLoadingSelectedBlogPost] =
+  useState<boolean>(false);
+
+const [selectedBlogPostError, setSelectedBlogPostError] =
+  useState<string | null>(null);
+
+
+
+
+
+
+const loadPublishedBlogPosts = async (): Promise<void> => {
+  setLoadingPublishedBlogPosts(true);
+  setPublishedBlogPostsError(null);
+
+  try {
+    const response = await fetch("/api/blog", {
+      method: "GET",
+    });
+
+    let data: any = null;
+
+    try {
+      data = await response.json();
+    } catch {
+      // A resposta do servidor não estava em JSON.
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        typeof data?.error === "string" && data.error.trim()
+          ? data.error.trim()
+          : "Não foi possível carregar os artigos publicados."
+      );
+    }
+
+    if (!data || !Array.isArray(data.articles)) {
+      throw new Error(
+        "O servidor enviou uma lista de artigos inválida."
+      );
+    }
+
+    setPublishedBlogPosts(data.articles);
+    setPublishedBlogPostsError(null);
+  } catch (error: unknown) {
+    console.error(
+      "Erro ao carregar artigos publicados:",
+      error
+    );
+
+    setPublishedBlogPosts([]);
+
+    setPublishedBlogPostsError(
+      error instanceof Error
+        ? error.message
+        : "Não foi possível carregar os artigos publicados."
+    );
+  } finally {
+    setLoadingPublishedBlogPosts(false);
+  }
+};
+
+const loadPublishedBlogPostBySlug = async (
+  slug: string
+): Promise<void> => {
+  const normalizedSlug = slug.trim();
+
+  if (!normalizedSlug) {
+    setSelectedBlogPost(null);
+    setSelectedBlogPostError(
+      "Não foi possível identificar o artigo selecionado."
+    );
+    return;
+  }
+
+  setLoadingSelectedBlogPost(true);
+  setSelectedBlogPostError(null);
+  setSelectedBlogPost(null);
+
+  try {
+    const response = await fetch(
+      `/api/blog/${encodeURIComponent(normalizedSlug)}`,
+      {
+        method: "GET",
+      }
+    );
+
+    let data: any = null;
+
+    try {
+      data = await response.json();
+    } catch {
+      // A resposta do servidor não estava em JSON.
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        typeof data?.error === "string" && data.error.trim()
+          ? data.error.trim()
+          : "Não foi possível carregar o artigo selecionado."
+      );
+    }
+
+    const article = data?.article ?? data;
+
+    if (
+      !article ||
+      typeof article !== "object" ||
+      typeof article.title !== "string" ||
+      typeof article.slug !== "string" ||
+      typeof article.summary !== "string" ||
+      typeof article.content !== "string"
+    ) {
+      throw new Error(
+        "O servidor enviou os dados do artigo de forma inválida."
+      );
+    }
+
+    setSelectedBlogPost(article as BlogPost);
+    setSelectedBlogPostError(null);
+  } catch (error: unknown) {
+    console.error(
+      "Erro ao carregar artigo publicado:",
+      error
+    );
+
+    setSelectedBlogPost(null);
+
+    setSelectedBlogPostError(
+      error instanceof Error
+        ? error.message
+        : "Não foi possível carregar o artigo selecionado."
+    );
+  } finally {
+    setLoadingSelectedBlogPost(false);
+  }
+};
+
+useEffect(() => {
+  void loadPublishedBlogPosts();
+}, []);
+
+
+
+
+
+
+
+
+
+// Dynamic SEO Title, Meta Description and Schema.org JSON-LD structured data injection
+
+
+
+ useEffect(() => {
     if (selectedBlogPost) {
       document.title = `${selectedBlogPost.title} | Manual Católico Irmão Teófilo`;
       
@@ -350,63 +504,217 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
 
   // Fetch Santo do Dia
   const fetchSanto = async (dateStr: string) => {
-    setLoadingSanto(true);
-    try {
-      const res = await fetch("/api/santo-do-dia", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ date: dateStr })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setSanto(data);
+  setLoadingSanto(true);
+  setSantoError(null);
+
+  try {
+    const response = await fetch("/api/santo-do-dia", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        date: dateStr,
+      }),
+    });
+
+    if (!response.ok) {
+      let errorMessage =
+        "Não foi possível carregar o Santo do Dia.";
+
+      try {
+        const errorData = await response.json();
+
+        if (
+          typeof errorData?.error === "string" &&
+          errorData.error.trim()
+        ) {
+          errorMessage = errorData.error.trim();
+        }
+      } catch {
+        // A resposta não estava em JSON.
       }
-    } catch (e) {
-      console.error("Erro ao carregar santo do dia:", e);
-    } finally {
-      setLoadingSanto(false);
+
+      throw new Error(errorMessage);
     }
-  };
+
+    
+const data = await response.json();
+
+if (
+  !data ||
+  typeof data.nome !== "string" ||
+  typeof data.epiteto !== "string" ||
+  typeof data.periodo !== "string" ||
+  typeof data.historia !== "string" ||
+  typeof data.reflexao !== "string" ||
+  typeof data.oracao !== "string"
+) {
+  throw new Error(
+    "O servidor enviou dados incompletos sobre o Santo do Dia."
+  );
+}
+
+setSanto(data);
+setSantoError(null);
+
+
+
+  } catch (error: unknown) {
+    console.error("Erro ao carregar Santo do Dia:", error);
+
+    setSanto(null);
+
+    setSantoError(
+      error instanceof Error
+        ? error.message
+        : "Não foi possível carregar o Santo do Dia."
+    );
+  } finally {
+    setLoadingSanto(false);
+  }
+};
 
   // Fetch Liturgia
   const fetchLiturgia = async (dateStr: string) => {
-    setLoadingLiturgia(true);
-    try {
-      const res = await fetch("/api/liturgia", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ date: dateStr })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setLiturgia(data);
-      }
-    } catch (e) {
-      console.error("Erro ao carregar liturgia:", e);
-    } finally {
-      setLoadingLiturgia(false);
+  setLoadingLiturgia(true);
+  setLiturgiaError(null);
+
+  try {
+    const res = await fetch("/api/liturgia", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        date: dateStr,
+      }),
+    });
+
+    if (!res.ok) {
+  let errorMessage =
+    "Não foi possível carregar a Liturgia Diária.";
+
+  try {
+    const errorData = await res.json();
+
+    if (
+      typeof errorData?.error === "string" &&
+      errorData.error.trim()
+    ) {
+      errorMessage = errorData.error.trim();
     }
-  };
+  } catch {
+    // Resposta sem JSON.
+  }
+
+  throw new Error(errorMessage);
+}
+
+
+const data = await res.json();
+
+if (
+  !data ||
+  typeof data.diaLiturgico !== "string" ||
+  typeof data.cor !== "string" ||
+  typeof data.tempo !== "string" ||
+  typeof data.primeiraLeitura?.referencia !== "string" ||
+  typeof data.primeiraLeitura?.texto !== "string" ||
+  typeof data.salmo?.referencia !== "string" ||
+  typeof data.salmo?.refrão !== "string" ||
+  typeof data.salmo?.texto !== "string" ||
+  typeof data.evangelho?.referencia !== "string" ||
+  typeof data.evangelho?.texto !== "string" ||
+  typeof data.reflexao !== "string"
+) {
+  throw new Error("O servidor enviou dados incompletos da Liturgia.");
+}
+
+setLiturgia(data);
+setLiturgiaError(null);
+
+
+  } catch (error) {
+    console.error("Erro ao carregar liturgia:", error);
+
+    setLiturgia(null);
+    setLiturgiaError(
+      error instanceof Error
+        ? error.message
+        : "Não foi possível carregar a Liturgia Diária."
+    );
+  } finally {
+    setLoadingLiturgia(false);
+  }
+};
 
   // Fetch Study Guide
-  const fetchStudyGuide = async (topicStr: string) => {
-    setLoadingStudy(true);
+  
+
+
+const fetchStudyGuide = async (topicStr: string) => {
+  setLoadingStudy(true);
+  setStudyError(null);
+
+  try {
+    const res = await fetch("/api/estudo-sugestao", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        topic: topicStr,
+      }),
+    });
+
+    let data: any = null;
+
     try {
-      const res = await fetch("/api/estudo-sugestao", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic: topicStr })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setStudyGuide(data);
-      }
-    } catch (e) {
-      console.error("Erro ao carregar guia de estudo:", e);
-    } finally {
-      setLoadingStudy(false);
+      data = await res.json();
+    } catch {
+      // Resposta sem JSON.
     }
-  };
+
+    if (!res.ok) {
+      throw new Error(
+        typeof data?.error === "string" && data.error.trim()
+          ? data.error.trim()
+          : "Não foi possível carregar o guia de estudos."
+      );
+    }
+
+    if (
+      !data ||
+      typeof data.introducao !== "string" ||
+      !Array.isArray(data.pontosChave) ||
+      !Array.isArray(data.referenciasCatecismo) ||
+      !Array.isArray(data.referenciasBiblicas) ||
+      !Array.isArray(data.perguntasReflexao)
+    ) {
+      throw new Error(
+        "O servidor enviou um guia de estudos incompleto."
+      );
+    }
+
+    setStudyGuide(data);
+    setStudyError(null);
+  } catch (error: unknown) {
+    console.error("Erro ao carregar guia de estudo:", error);
+
+    setStudyGuide(null);
+
+    setStudyError(
+      error instanceof Error
+        ? error.message
+        : "Não foi possível carregar o guia de estudos."
+    );
+  } finally {
+    setLoadingStudy(false);
+  }
+};
+
+
 
   // Initialize data on component mount
   useEffect(() => {
@@ -436,22 +744,57 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
   }, [activeTab, studyGuide, loadingStudy, studyTopic]);
 
   // Sync date changes
-  const handleSantoDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    setSantoDate(val);
-    fetchSanto(val);
-  };
+  const handleSantoDateChange = (
+  e: React.ChangeEvent<HTMLInputElement>
+) => {
+  const val = e.target.value.trim();
 
-  const handleLiturgiaDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    setLiturgiaDate(val);
-    fetchLiturgia(val);
-  };
+  setSantoDate(val);
+  setSanto(null);
+  setSantoError(null);
 
-  const handleStudyTopicChange = (topic: string) => {
-    setStudyTopic(topic);
-    fetchStudyGuide(topic);
-  };
+  if (!val) {
+    setLoadingSanto(false);
+    return;
+  }
+
+  fetchSanto(val);
+};
+
+  
+
+
+const handleLiturgiaDateChange = (
+  e: React.ChangeEvent<HTMLInputElement>
+) => {
+  const val = e.target.value.trim();
+
+  setLiturgiaDate(val);
+  setLiturgia(null);
+  setLiturgiaError(null);
+
+  if (!val) {
+    setLoadingLiturgia(false);
+    return;
+  }
+
+  fetchLiturgia(val);
+};
+
+
+
+
+const handleStudyTopicChange = (topic: string) => {
+  setStudyTopic(topic);
+  setStudyGuide(null);
+  setStudyError(null);
+
+  if (!topic.trim()) {
+    return;
+  }
+
+  fetchStudyGuide(topic);
+};
 
   // Pre-fill chat with request to study prayer or study topic
   const startChatWithPrompt = (prompt: string) => {
@@ -470,12 +813,32 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
     return matchesSearch && matchesCat;
   });
 
-  // Filter blog posts
-  const filteredBlogPosts = BLOG_POSTS.filter(post => 
-    post.title.toLowerCase().includes(blogSearch.toLowerCase()) ||
-    post.summary.toLowerCase().includes(blogSearch.toLowerCase()) ||
-    post.category.toLowerCase().includes(blogSearch.toLowerCase())
+  
+
+
+
+const blogPosts = publishedBlogPosts;
+
+const normalizedBlogSearch = blogSearch.trim().toLowerCase();
+
+const filteredBlogPosts = blogPosts.filter((post) => {
+  if (!normalizedBlogSearch) {
+    return true;
+  }
+
+  return (
+    post.title.toLowerCase().includes(normalizedBlogSearch) ||
+    post.summary.toLowerCase().includes(normalizedBlogSearch) ||
+    post.category.toLowerCase().includes(normalizedBlogSearch) ||
+    (post.tags ?? []).some((tag) =>
+      tag.toLowerCase().includes(normalizedBlogSearch)
+    )
   );
+});
+
+
+
+
 
   return (
     <div className={`min-h-screen flex ${isDarkMode ? "bg-stone-950 text-stone-200" : "bg-nature-bg text-nature-text"}`} id="app-container">
@@ -705,50 +1068,32 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
         <header className={`h-16 flex items-center justify-between px-6 border-b shrink-0 ${isDarkMode ? "bg-stone-900 border-stone-800" : "bg-white border-nature-border"}`} id="app-header">
           <div className="flex items-center gap-3">
             {/* Mobile Nav Toggle / Tab Icons (fallback for small viewports) */}
-            <div className="flex md:hidden items-center gap-1.5" id="mobile-nav">
-              <button 
-                onClick={() => setActiveTab("chat")} 
-                className={`p-2 rounded-lg text-xs font-serif ${activeTab === 'chat' ? 'bg-[#5A5A40] text-white' : 'text-nature-secondary'}`}
-                title="Conversar"
-              >
-                †
-              </button>
-              <button 
-                onClick={() => setActiveTab("liturgia")} 
-                className={`p-2 rounded-lg text-xs font-serif ${activeTab === 'liturgia' ? 'bg-[#5A5A40] text-white' : 'text-nature-secondary'}`}
-                title="Liturgia"
-              >
-                📅
-              </button>
-              <button 
-                onClick={() => setActiveTab("santo")} 
-                className={`p-2 rounded-lg text-xs font-serif ${activeTab === 'santo' ? 'bg-[#5A5A40] text-white' : 'text-nature-secondary'}`}
-                title="Santos"
-              >
-                🕯️
-              </button>
-              <button 
-                onClick={() => setActiveTab("estudos")} 
-                className={`p-2 rounded-lg text-xs font-serif ${activeTab === 'estudos' ? 'bg-[#5A5A40] text-white' : 'text-nature-secondary'}`}
-                title="Estudos"
-              >
-                📖
-              </button>
-              <button 
-                onClick={() => setActiveTab("oracoes")} 
-                className={`p-2 rounded-lg text-xs font-serif ${activeTab === 'oracoes' ? 'bg-[#5A5A40] text-white' : 'text-nature-secondary'}`}
-                title="Orações"
-              >
-                ❤️
-              </button>
-              <button 
-                onClick={() => setActiveTab("blog")} 
-                className={`p-2 rounded-lg text-xs font-serif ${activeTab === 'blog' ? 'bg-[#5A5A40] text-white' : 'text-nature-secondary'}`}
-                title="Artigos"
-              >
-                ✍️
-              </button>
-            </div>
+            
+
+
+
+
+<div className="flex md:hidden items-center gap-3" id="mobile-nav">
+  <button
+    type="button"
+    onClick={() => setIsMobileMenuOpen(true)}
+    className={`p-2 rounded-lg border ${
+      isDarkMode
+        ? "bg-stone-800 border-stone-700 text-stone-100"
+        : "bg-stone-50 border-nature-border text-nature-primary"
+    }`}
+  >
+    <Menu className="w-5 h-5" />
+  </button>
+
+  <span className="font-serif text-sm font-bold">
+    Manual Católico
+  </span>
+</div>
+
+
+
+
 
             {/* Status indicator */}
             <div className="items-center gap-2 hidden sm:flex" id="server-status">
@@ -794,11 +1139,225 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
               {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
           </div>
+        
+
+
+
         </header>
+
+        
+
+
+
+        {/* Menu lateral do celular */}
+        {isMobileMenuOpen && (
+          <div className="fixed inset-0 z-[9999] md:hidden">
+            <button
+              type="button"
+              className="absolute inset-0 bg-black/60"
+              onClick={() => setIsMobileMenuOpen(false)}
+              aria-label="Fechar menu"
+            />
+
+            <aside
+              className={`absolute left-0 top-0 flex h-full w-[85%] max-w-80 flex-col shadow-2xl ${
+                isDarkMode
+                  ? "bg-stone-900 text-stone-100"
+                  : "bg-nature-sidebar text-nature-text"
+              }`}
+            >
+              <div className="flex items-center justify-between border-b border-nature-border p-5">
+                <div>
+                  <h2 className="font-serif text-lg font-bold">
+                    Manual Católico
+                  </h2>
+
+                  <p className="text-xs text-nature-muted">
+                    Irmão Teófilo
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="rounded-lg p-2"
+                  aria-label="Fechar menu"
+                >
+                  <X className="h-6 w-6" />
+                </button>
+              </div>
+
+              
+
+
+
+              <nav className="flex-1 overflow-y-auto p-4 space-y-1">
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("home");
+                    setSelectedPrayer(null);
+                    setSelectedBlogPost(null);
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <Home className="h-5 w-5" />
+                  Início / Dashboard
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("chat");
+                    setSelectedPrayer(null);
+                    setSelectedBlogPost(null);
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <MessageSquare className="h-5 w-5" />
+                  Diálogo Espiritual
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("liturgia");
+                    setSelectedPrayer(null);
+                    setSelectedBlogPost(null);
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <Calendar className="h-5 w-5" />
+                  Liturgia Diária
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("santo");
+                    setSelectedPrayer(null);
+                    setSelectedBlogPost(null);
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <Sparkles className="h-5 w-5" />
+                  Santo do Dia
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("estudos");
+                    setSelectedPrayer(null);
+                    setSelectedBlogPost(null);
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <BookOpen className="h-5 w-5" />
+                  Guia de Estudos
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("oracoes");
+                    setSelectedBlogPost(null);
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <Heart className="h-5 w-5" />
+                  Devocionário
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("blog");
+                    setSelectedPrayer(null);
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <FileText className="h-5 w-5" />
+                  Artigos & Formação
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("donations");
+                    setSelectedPrayer(null);
+                    setSelectedBlogPost(null);
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <Gift className="h-5 w-5" />
+                  Doações & Ofertas
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("profile");
+                    setSelectedPrayer(null);
+                    setSelectedBlogPost(null);
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <User className="h-5 w-5" />
+                  Perfil & Comprar Créditos
+                </button>
+
+                {userProfile?.role === "admin" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("admin");
+                      setSelectedPrayer(null);
+                      setSelectedBlogPost(null);
+                      setIsMobileMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                  >
+                    <Shield className="h-5 w-5 text-amber-600" />
+                    Painel Admin
+                  </button>
+                )}
+
+              </nav>
+
+
+
+
+
+            </aside>
+          </div>
+        )}
+
+
+
+
+
 
         {/* Main Workspace content */}
         <div className="flex-1 overflow-y-auto p-4 md:p-8 animate-fade-in" id="tab-container">
-          
+
+
+
+
+
+
+
+
           {/* TAB 0: HOME / INÍCIO DASHBOARD */}
           {activeTab === "home" && (
             <HomeDashboard 
@@ -827,6 +1386,20 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
 
 <TeofiloChat
   initialPrompt={chatPrompt}
+  onCreditsChange={(remainingCredits) => {
+    setOffers(remainingCredits);
+
+    setUserProfile((previousProfile: any) => {
+      if (!previousProfile) {
+        return previousProfile;
+      }
+
+      return {
+        ...previousProfile,
+        credits: remainingCredits,
+      };
+    });
+  }}
 />
 
 
@@ -873,17 +1446,15 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
 
           {/* TAB: ADMIN PANEL */}
           {activeTab === "admin" && userProfile?.role === "admin" && (
-            <AdminPanel 
-              config={config}
-              onUpdateConfig={setConfig}
-              userLogs={userLogs}
-              isDarkMode={isDarkMode}
-              draftArticles={draftArticles}
-              onApproveArticle={handleApproveArticle}
-              onRejectArticle={handleRejectArticle}
-              onAddDraftArticle={(article) => setDraftArticles(prev => [article, ...prev])}
-            />
-          )}
+  <AdminPanel
+    config={config}
+    onUpdateConfig={setConfig}
+    userLogs={userLogs}
+    isDarkMode={isDarkMode}
+  />
+)}
+
+
 
           {/* TAB 2: LITURGIA DIÁRIA */}
           {activeTab === "liturgia" && (
@@ -905,11 +1476,19 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
               </div>
 
               {loadingLiturgia ? (
-                <div className="flex flex-col items-center justify-center py-20 text-nature-secondary gap-3">
-                  <RefreshCw className="w-8 h-8 animate-spin text-nature-primary" />
-                  <span className="font-serif italic text-sm">O Irmão Teófilo está preparando os textos litúrgicos...</span>
-                </div>
-              ) : liturgia ? (
+  <div className="flex flex-col items-center justify-center py-20 text-nature-secondary gap-3">
+    <RefreshCw className="w-8 h-8 animate-spin text-nature-primary" />
+    <span className="font-serif italic text-sm">
+      O Irmão Teófilo está preparando os textos litúrgicos...
+    </span>
+  </div>
+) : liturgiaError ? (
+  <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
+    <p className="text-sm font-semibold text-red-700">
+      {liturgiaError}
+    </p>
+  </div>
+) : liturgia ? (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                   
                   {/* Left Column: readings & text */}
@@ -1004,11 +1583,24 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
                   </div>
 
                 </div>
-              ) : (
-                <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-8 text-center" id="liturgia-error">
-                  <p className="text-sm text-nature-secondary">Não foi possível carregar as leituras para a data selecionada.</p>
-                </div>
-              )}
+              
+
+
+) : (
+  <div
+    className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-8 text-center"
+    id="liturgia-error"
+  >
+    <p className="text-sm text-nature-secondary">
+      Não foi possível carregar as leituras para a data selecionada.
+    </p>
+  </div>
+)}
+
+
+
+
+
             </div>
           )}
 
@@ -1371,16 +1963,75 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
           {activeTab === "blog" && (
             <div className="max-w-4xl mx-auto space-y-6 animate-fade-in" id="blog-tab-pane">
               
-              {selectedBlogPost ? (
+              
+
+
+
+
+
+{loadingSelectedBlogPost ? (
+  <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-nature-border bg-white py-20 text-nature-secondary shadow-xs dark:bg-stone-900">
+    <RefreshCw className="h-8 w-8 animate-spin text-nature-primary" />
+
+    <span className="font-serif text-sm italic">
+      Carregando o artigo selecionado...
+    </span>
+  </div>
+) : selectedBlogPostError ? (
+  <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center dark:border-red-900 dark:bg-red-950/30">
+    <p className="text-sm font-semibold text-red-700 dark:text-red-300">
+      {selectedBlogPostError}
+    </p>
+
+    <button
+      type="button"
+      onClick={() => {
+        setSelectedBlogPostError(null);
+        setSelectedBlogPost(null);
+      }}
+      className="mt-4 rounded-xl bg-nature-primary px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-nature-heading"
+    >
+      Voltar aos artigos
+    </button>
+  </div>
+) : selectedBlogPost ? (
+
+
+
+
+
+
+
                 /* Detailed article reading pane */
                 <article className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl overflow-hidden shadow-xs animate-fade-in" id="blog-detail-pane">
                   {selectedBlogPost.imageUrl && (
                     <div className="h-64 md:h-80 w-full overflow-hidden relative border-b border-nature-border">
-                      <img 
-                        src={selectedBlogPost.imageUrl} 
-                        alt={selectedBlogPost.title} 
-                        className="w-full h-full object-cover brightness-95"
-                      />
+                      
+
+
+
+<img
+  src={selectedBlogPost.imageUrl}
+  alt={selectedBlogPost.title}
+  className="w-full h-full object-cover brightness-95"
+  loading="eager"
+  referrerPolicy="no-referrer"
+  onError={(event) => {
+    const imageContainer =
+      event.currentTarget.parentElement;
+
+    if (imageContainer) {
+      imageContainer.style.display = "none";
+    }
+  }}
+/>
+
+
+
+
+
+
+
                       <div className="absolute inset-0 bg-linear-to-t from-black/50 to-transparent flex items-end p-8">
                         <div>
                           <span className="px-3 py-1 rounded-full text-xs font-bold bg-nature-primary text-white shadow-xs">
@@ -1392,12 +2043,24 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
                   )}
 
                   <div className="p-8 space-y-6">
-                    <button 
-                      onClick={() => setSelectedBlogPost(null)}
-                      className="text-xs text-nature-primary hover:underline font-bold"
-                    >
-                      ← Voltar aos Artigos
-                    </button>
+                    
+
+
+<button
+  type="button"
+  onClick={() => {
+    setSelectedBlogPost(null);
+    setSelectedBlogPostError(null);
+    void loadPublishedBlogPosts();
+  }}
+  className="text-xs font-bold text-nature-primary hover:underline"
+>
+  ← Voltar aos Artigos
+</button>
+
+
+
+
 
                     <div className="space-y-2">
                       <h2 className="font-serif text-3xl font-bold text-nature-heading leading-tight">{selectedBlogPost.title}</h2>
@@ -1476,22 +2139,65 @@ Não se trata de um caminho fácil ou sem sacrifícios, mas de um caminho de inf
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="blog-grid">
-                    {filteredBlogPosts.length > 0 ? (
+
+
+{loadingPublishedBlogPosts && (
+  <div className="py-10 text-center">
+    Carregando artigos...
+  </div>
+)}
+
+{publishedBlogPostsError && (
+  <div className="mb-6 rounded-xl border border-red-300 bg-red-50 p-4 text-red-700">
+    {publishedBlogPostsError}
+  </div>
+)}
+
+<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="blog-grid">
+
+
+
+
+                   {filteredBlogPosts.length > 0 ? (
                       filteredBlogPosts.map((post) => (
                         <div 
                           key={post.id}
-                          onClick={() => setSelectedBlogPost(post)}
+                         
+
+onClick={() => {
+  void loadPublishedBlogPostBySlug(post.slug);
+}}
+
+
+
                           className="bg-white dark:bg-stone-900 border border-nature-border hover:border-nature-primary rounded-2xl overflow-hidden shadow-xs hover:shadow-sm cursor-pointer transition-all duration-200 flex flex-col h-full group"
                           id={`blog-card-${post.id}`}
                         >
                           {post.imageUrl && (
                             <div className="h-44 overflow-hidden relative shrink-0 border-b border-nature-border">
-                              <img 
-                                src={post.imageUrl} 
-                                alt={post.title} 
-                                className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-300"
-                              />
+                              
+
+<img
+  src={post.imageUrl}
+  alt={post.title}
+  className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-300"
+  loading="lazy"
+  referrerPolicy="no-referrer"
+  onError={(event) => {
+    const imageContainer =
+      event.currentTarget.parentElement;
+
+    if (imageContainer) {
+      imageContainer.style.display = "none";
+    }
+  }}
+/>
+
+
+
+
+
+
                               <div className="absolute top-3 left-3">
                                 <span className="px-2.5 py-1 rounded-lg text-[9px] font-bold bg-nature-primary text-white shadow-xs">
                                   {post.category}

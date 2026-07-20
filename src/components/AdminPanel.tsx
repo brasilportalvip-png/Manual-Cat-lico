@@ -59,30 +59,22 @@ interface AdminStats {
 
 
 
-
-
-
 interface AdminPanelProps {
   config: AdminConfig;
   onUpdateConfig: (newConfig: AdminConfig) => void;
   userLogs: UserLog[];
   isDarkMode: boolean;
-  draftArticles: BlogPost[];
-  onApproveArticle: (id: string) => void;
-  onRejectArticle: (id: string) => void;
-  onAddDraftArticle: (article: BlogPost) => void;
 }
+
+
 
 export default function AdminPanel({
   config,
   onUpdateConfig,
   userLogs,
   isDarkMode,
-  draftArticles,
-  onApproveArticle,
-  onRejectArticle,
-  onAddDraftArticle
 }: AdminPanelProps) {
+
   
   const [activeSubTab, setActiveSubTab] = useState<"dashboard" | "users" | "packages" | "blog" | "logs" | "seo">("dashboard");
 
@@ -187,7 +179,11 @@ const loadAdminStats = async () => {
   if (activeSubTab === "dashboard") {
     void loadAdminStats();
   }
-}, [activeSubTab]); 
+
+  if (activeSubTab === "blog") {
+    void loadBlogArticles();
+  }
+}, [activeSubTab]);
 
 
 
@@ -252,52 +248,357 @@ const loadAdminStats = async () => {
   const [p100, setP100] = useState(config.package100Price.toString());
   const [p200, setP200] = useState(config.package200Price.toString());
 
-  // Blog Inteligente Generator States
-  const [genTopic, setGenTopic] = useState("");
-  const [genCategory, setGenCategory] = useState<"Espiritualidade" | "Teologia" | "Liturgia" | "Santos">("Espiritualidade");
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [genError, setGenError] = useState<string | null>(null);
+ 
 
-  const handleGenerateArticle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!genTopic.trim()) return;
-    setIsGenerating(true);
-    setGenError(null);
+
+
+
+
+ 
+// Blog Inteligente Generator States
+const [genTopic, setGenTopic] = useState("");
+const [genCategory, setGenCategory] = useState<
+  "Espiritualidade" | "Teologia" | "Liturgia" | "Santos"
+>("Espiritualidade");
+const [isGenerating, setIsGenerating] = useState(false);
+const [genError, setGenError] = useState<string | null>(null);
+
+const [adminBlogArticles, setAdminBlogArticles] = useState<BlogPost[]>([]);
+const [isLoadingBlogArticles, setIsLoadingBlogArticles] = useState(false);
+const [blogArticlesError, setBlogArticlesError] = useState<string | null>(null);
+
+const loadBlogArticles = async () => {
+  setIsLoadingBlogArticles(true);
+  setBlogArticlesError(null);
+
+  try {
+    const currentUser = getAuth().currentUser;
+
+    if (!currentUser) {
+      throw new Error("Administrador não autenticado.");
+    }
+
+    const token = await currentUser.getIdToken();
+
+    const response = await fetch("/api/admin/blog", {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+
+    let data: any = null;
+
     try {
-      const res = await fetch("/api/generate-article", {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        data?.error ||
+          "Não foi possível carregar os artigos do Blog."
+      );
+    }
+
+    const articles = Array.isArray(data?.articles)
+      ? data.articles
+      : Array.isArray(data?.posts)
+        ? data.posts
+        : Array.isArray(data)
+          ? data
+          : [];
+
+    setAdminBlogArticles(articles);
+  } catch (error: unknown) {
+    console.error("Erro ao carregar artigos do Blog:", error);
+
+    setBlogArticlesError(
+      error instanceof Error
+        ? error.message
+        : "Erro ao carregar os artigos do Blog."
+    );
+  
+
+
+
+
+
+
+
+
+  } finally {
+    setIsLoadingBlogArticles(false);
+  }
+};
+
+
+
+
+
+
+
+
+
+
+const handlePublishBlogArticle = async (articleId: string) => {
+  try {
+    const currentUser = getAuth().currentUser;
+
+    if (!currentUser) {
+      throw new Error("Administrador não autenticado.");
+    }
+
+    const token = await currentUser.getIdToken();
+
+    const response = await fetch(
+      `/api/admin/blog/${encodeURIComponent(articleId)}/status`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          status: "published",
+        }),
+      }
+    );
+
+    let data: any = null;
+
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        data?.error ||
+          "Não foi possível publicar o artigo."
+      );
+    }
+
+    await loadBlogArticles();
+
+    alert("Artigo publicado com sucesso!");
+  } catch (error: unknown) {
+    console.error("Erro ao publicar artigo:", error);
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Erro ao publicar o artigo."
+    );
+  }
+};
+
+const handleRejectBlogArticle = async (articleId: string) => {
+  const confirmed = window.confirm(
+    "Tem certeza de que deseja rejeitar este artigo?"
+  );
+
+  if (!confirmed) {
+    return;
+  }
+
+  try {
+    const currentUser = getAuth().currentUser;
+
+    if (!currentUser) {
+      throw new Error("Administrador não autenticado.");
+    }
+
+    const token = await currentUser.getIdToken();
+
+    const response = await fetch(
+      `/api/admin/blog/${encodeURIComponent(articleId)}/status`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          status: "rejected",
+        }),
+      }
+    );
+
+    let data: any = null;
+
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        data?.error ||
+          "Não foi possível rejeitar o artigo."
+      );
+    }
+
+    await loadBlogArticles();
+
+    alert("Artigo rejeitado com sucesso!");
+  } catch (error: unknown) {
+    console.error("Erro ao rejeitar artigo:", error);
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Erro ao rejeitar o artigo."
+    );
+  }
+};
+
+const handleGenerateArticle = async (e: React.FormEvent) => {
+
+
+
+
+
+
+
+e.preventDefault();
+
+  const topic = genTopic.trim();
+
+  if (!topic) {
+    return;
+  }
+
+  setIsGenerating(true);
+  setGenError(null);
+
+  try {
+    const currentUser = getAuth().currentUser;
+
+    if (!currentUser) {
+      throw new Error("Administrador não autenticado.");
+    }
+
+    const token = await currentUser.getIdToken();
+
+    const generationResponse = await fetch(
+      "/api/generate-article",
+      {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ topic: genTopic, category: genCategory })
-      });
-      if (!res.ok) {
-        throw new Error("Erro na resposta do servidor de IA. Por favor, tente novamente.");
+        body: JSON.stringify({
+          topic,
+          category: genCategory
+        })
       }
-      const data = await res.json();
-      onAddDraftArticle(data);
-      setGenTopic("");
-      alert("Artigo gerado pela IA com sucesso e adicionado como rascunho de moderação!");
-    } catch (err: any) {
-      setGenError(err.message || "Erro desconhecido ao gerar o artigo.");
-    } finally {
-      setIsGenerating(false);
+    );
+
+    const generatedArticle =
+      await generationResponse.json();
+
+    if (!generationResponse.ok) {
+      throw new Error(
+        generatedArticle?.error ||
+          "Não foi possível gerar o artigo."
+      );
     }
-  };
+
+    const saveResponse = await fetch(
+      "/api/admin/blog",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          ...generatedArticle,
+          status: "draft"
+        })
+      }
+    );
+
+    const savedArticleData =
+      await saveResponse.json();
+
+    if (!saveResponse.ok) {
+      throw new Error(
+        savedArticleData?.error ||
+          "O artigo foi gerado, mas não pôde ser salvo."
+      );
+    }
+
+    setGenTopic("");
+
+    alert(
+      "Artigo gerado e salvo no Firestore como rascunho!"
+    );
+  } catch (error: unknown) {
+    console.error(
+      "Erro ao gerar e salvar artigo:",
+      error
+    );
+
+    setGenError(
+      error instanceof Error
+        ? error.message
+        : "Não foi possível gerar e salvar o artigo."
+    );
+  } finally {
+    setIsGenerating(false);
+  }
+};
+
+
+
+
+
+
+
+
 
   const handleSaveConfig = (e: React.FormEvent) => {
-    e.preventDefault();
-    onUpdateConfig({
-      costPerQuestion: parseInt(costPerQuestion) || 5,
-      package50Price: parseFloat(p50) || 12.90,
-      package100Price: parseFloat(p100) || 19.90,
-      package200Price: parseFloat(p200) || 29.90,
-      isAutoApprovalEnabled: config.isAutoApprovalEnabled,
-      seoTitleDefault: config.seoTitleDefault,
-      seoDescDefault: config.seoDescDefault
-    });
-    alert("Configurações do Manual Católico salvas e aplicadas globalmente com sucesso!");
-  };
+  e.preventDefault();
+
+  const parsedCostPerQuestion = Number.parseInt(costPerQuestion, 10);
+  const parsedPackage50Price = Number.parseFloat(p50);
+  const parsedPackage100Price = Number.parseFloat(p100);
+  const parsedPackage200Price = Number.parseFloat(p200);
+
+  onUpdateConfig({
+    costPerQuestion:
+      Number.isFinite(parsedCostPerQuestion) && parsedCostPerQuestion > 0
+        ? parsedCostPerQuestion
+        : config.costPerQuestion,
+
+    package50Price:
+      Number.isFinite(parsedPackage50Price) && parsedPackage50Price > 0
+        ? parsedPackage50Price
+        : config.package50Price,
+
+    package100Price:
+      Number.isFinite(parsedPackage100Price) && parsedPackage100Price > 0
+        ? parsedPackage100Price
+        : config.package100Price,
+
+    package200Price:
+      Number.isFinite(parsedPackage200Price) && parsedPackage200Price > 0
+        ? parsedPackage200Price
+        : config.package200Price,
+
+    isAutoApprovalEnabled: config.isAutoApprovalEnabled,
+    seoTitleDefault: config.seoTitleDefault,
+    seoDescDefault: config.seoDescDefault,
+  });
+
+  alert(
+    "Configurações do Manual Católico salvas e aplicadas globalmente com sucesso!"
+  );
+};
 
   // Mock Admin Dashboard Stats
   const formatMoney = (value: number): string => {
@@ -364,7 +665,10 @@ const stats = [
             { id: "dashboard", label: "Dashboard" },
             { id: "users", label: "Usuários" },
             { id: "packages", label: "Preços & Ofertas" },
-            { id: "blog", label: `Blog (${draftArticles.length})` },
+            {
+  id: "blog",
+  label: `Blog (${adminBlogArticles.length})`,
+},
             { id: "logs", label: "Logs" },
             { id: "seo", label: "SEO Cockpit" }
           ].map((tab) => (
@@ -836,9 +1140,48 @@ const stats = [
               <p className="text-xs text-nature-secondary">Abaixo estão os rascunhos gerados. Revise o conteúdo teológico e as configurações de SEO antes de publicá-los no apostolado.</p>
             </div>
 
-            {draftArticles.length > 0 ? (
-              <div className="space-y-6" id="draft-articles-list">
-                {draftArticles.map((article) => (
+           
+
+
+
+
+{isLoadingBlogArticles ? (
+  <div className="p-12 border border-dashed border-nature-border rounded-2xl text-center">
+    <RefreshCw className="w-8 h-8 text-nature-primary mx-auto mb-3 animate-spin" />
+
+    <p className="text-xs text-nature-secondary">
+      Carregando artigos do Firestore...
+    </p>
+  </div>
+) : blogArticlesError ? (
+  <div className="p-5 bg-red-50 border border-red-200 rounded-2xl space-y-3">
+    <div className="flex items-center gap-2 text-red-700 text-xs">
+      <AlertCircle className="w-4 h-4 shrink-0" />
+
+      <span>{blogArticlesError}</span>
+    </div>
+
+    <button
+      type="button"
+      onClick={() => void loadBlogArticles()}
+      className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white text-xs font-bold rounded-xl"
+    >
+      Tentar novamente
+    </button>
+  </div>
+) : adminBlogArticles.length > 0 ? (
+  <div className="space-y-6" id="draft-articles-list">
+
+
+
+
+
+
+
+
+
+
+    {adminBlogArticles.map((article) => (
                   <div key={article.id} className="p-5 border border-nature-border rounded-2xl space-y-4 bg-nature-bg/10 dark:bg-stone-850/10">
                     <div className="flex justify-between items-start gap-4 flex-col sm:flex-row border-b border-nature-border/60 pb-3">
                       <div>
@@ -850,20 +1193,38 @@ const stats = [
                       </div>
                       
                       <div className="flex gap-2 shrink-0">
-                        <button 
-                          onClick={() => onApproveArticle(article.id)}
-                          className="p-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
-                          title="Aprovar e Publicar"
-                        >
-                          <Check className="w-3.5 h-3.5" /> Publicar Artigo
-                        </button>
-                        <button 
-                          onClick={() => onRejectArticle(article.id)}
-                          className="p-2 px-3 bg-red-50 hover:bg-red-100 text-red-700 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                          title="Rejeitar Rascunho"
-                        >
-                          <X className="w-3.5 h-3.5" /> Rejeitar
-                        </button>
+                        
+
+
+
+<button
+  type="button"
+  onClick={() => void handlePublishBlogArticle(article.id)}
+  className="p-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+  title="Aprovar e Publicar"
+>
+  <Check className="w-3.5 h-3.5" />
+  Publicar Artigo
+</button>
+
+
+
+
+                        
+<button
+  type="button"
+  onClick={() => void handleRejectBlogArticle(article.id)}
+  className="p-2 px-3 bg-red-50 hover:bg-red-100 text-red-700 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+  title="Rejeitar Rascunho"
+>
+  <X className="w-3.5 h-3.5" />
+  Rejeitar
+</button>
+
+
+
+
+
                       </div>
                     </div>
 

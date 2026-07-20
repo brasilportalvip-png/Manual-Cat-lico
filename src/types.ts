@@ -77,27 +77,67 @@ export interface UserLog {
   amount?: number;
 }
 
+export type BlogCategory =
+  | "Espiritualidade"
+  | "Teologia"
+  | "Liturgia"
+  | "Santos";
+
+export type BlogPostStatus =
+  | "draft"
+  | "pending"
+  | "published"
+  | "rejected"
+  | "archived";
+
+export interface BlogFaqItem {
+  question: string;
+  answer: string;
+}
+
+export interface BlogSeoScore {
+  readability: "Excelente" | "Boa" | "Necessita Melhoria";
+  seo: "Excelente" | "Boa" | "Necessita Melhoria";
+  notes: string[];
+}
+
 export interface BlogPost {
   id: string;
+
   title: string;
-  category: "Espiritualidade" | "Teologia" | "Liturgia" | "Santos";
+  category: BlogCategory;
+
   summary: string;
   content: string;
+
   readTime: string;
   author: string;
   date: string;
+
   imageUrl?: string;
-  // Advanced Blog Inteligente & SEO fields
+  imageSuggestions?: string;
+
   slug?: string;
   metaDescription?: string;
   primaryKeyword?: string;
   secondaryKeywords?: string[];
-  faq?: { question: string; answer: string }[];
-  schemaMarkup?: string; // Schema.org JSON-LD code
-  imageSuggestions?: string;
-  seoScore?: {
-    readability: "Excelente" | "Boa" | "Necessita Melhoria";
-    seo: "Excelente" | "Boa" | "Necessita Melhoria";
-    notes: string[];
-  };
+
+  faq?: BlogFaqItem[];
+  schemaMarkup?: string;
+  seoScore?: BlogSeoScore;
+
+  status?: BlogPostStatus;
+  isPublished?: boolean;
+
+  createdBy?: string;
+  approvedBy?: string | null;
+  rejectedBy?: string | null;
+
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  publishedAt?: string | null;
+  approvedAt?: string | null;
+  rejectedAt?: string | null;
+
+  rejectionReason?: string | null;
 }

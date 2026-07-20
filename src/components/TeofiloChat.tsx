@@ -7,10 +7,12 @@ import { auth } from "../firebase";
 
 interface TeofiloChatProps {
   initialPrompt?: string;
+  onCreditsChange?: (remainingCredits: number) => void;
 }
 
 export default function TeofiloChat({
-  initialPrompt
+  initialPrompt,
+  onCreditsChange,
 }: TeofiloChatProps) {
 
 
@@ -28,26 +30,63 @@ export default function TeofiloChat({
     { text: "Como encontrar paz nos dias de ansiedade?", icon: Compass, desc: "Aconselhamento" },
   ];
 
-  // Load chat history from localStorage
-  useEffect(() => {
-    const saved = localStorage.getItem("teofilo_chat_history");
-    if (saved) {
-      try {
-        setMessages(JSON.parse(saved));
-      } catch (e) {
-        console.error("Erro ao carregar histórico do chat", e);
-      }
-    }
-  }, []);
 
-  // Save chat history to localStorage
-  useEffect(() => {
-    if (messages.length > 0) {
-      localStorage.setItem("teofilo_chat_history", JSON.stringify(messages));
+
+
+const getChatStorageKey = () => {
+  const userId = auth.currentUser?.uid;
+
+  return userId
+    ? `teofilo_chat_history_${userId}`
+    : "teofilo_chat_history_guest";
+};
+
+// Carrega o histórico do usuário autenticado
+useEffect(() => {
+  const storageKey = getChatStorageKey();
+  const saved = localStorage.getItem(storageKey);
+
+  if (!saved) {
+    setMessages([]);
+    return;
+  }
+
+  try {
+    const parsedMessages = JSON.parse(saved);
+
+    if (Array.isArray(parsedMessages)) {
+      setMessages(parsedMessages);
     } else {
-      localStorage.removeItem("teofilo_chat_history");
+      setMessages([]);
+      localStorage.removeItem(storageKey);
     }
-  }, [messages]);
+  } catch (error) {
+    console.error(
+      "Erro ao carregar histórico do chat:",
+      error
+    );
+
+    setMessages([]);
+    localStorage.removeItem(storageKey);
+  }
+}, [auth.currentUser?.uid]);
+
+// Salva o histórico separadamente para cada usuário
+useEffect(() => {
+  const storageKey = getChatStorageKey();
+
+  if (messages.length > 0) {
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify(messages)
+    );
+  } else {
+    localStorage.removeItem(storageKey);
+  }
+}, [messages, auth.currentUser?.uid]);
+
+
+
 
   // Handle passed initial prompts (e.g., from prayers or studies)
   useEffect(() => {
@@ -61,69 +100,178 @@ export default function TeofiloChat({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isLoading]);
 
-  const handleSendMessage = async (textToSend: string) => {
-    if (!textToSend.trim() || isLoading) return;
+  
 
-   
-setError(null);
 
+
+
+const handleSendMessage = async (textToSend: string) => {
+  const cleanText = textToSend.trim();
+
+  if (!cleanText || isLoading) {
+    return;
+  }
+
+  setError(null);
+
+const previousMessages = messages;
+
+const currentUser = auth.currentUser;
+
+  if (!currentUser) {
+    setError(
+      "Você precisa estar conectado para conversar com o Irmão Teófilo."
+    );
+    return;
+  }
+
+  setIsLoading(true);
+
+  try {
+    const idToken = await currentUser.getIdToken();
 
     const userMsg: Message = {
-      id: Date.now().toString(),
+      id: crypto.randomUUID(),
       role: "user",
-      content: textToSend,
-      timestamp: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+      content: cleanText,
+      timestamp: new Date().toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
     };
 
     const updatedMessages = [...messages, userMsg];
+
     setMessages(updatedMessages);
     setInput("");
-    setIsLoading(true);
 
-    try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        
-headers: {
-  "Content-Type": "application/json",
-  Authorization: `Bearer ${await auth.currentUser?.getIdToken()}`,
-},
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+      },
+     body: JSON.stringify({
+  messages: updatedMessages
+    .slice(-20)
+    .map((message) => ({
+      role: message.role,
+      content: message.content,
+    })),
+}),
+    });
+
+    
 
 
+if (!response.ok) {
+  let errorMessage =
+    "Não foi possível obter uma resposta do Irmão Teófilo.";
 
-        body: JSON.stringify({
-          messages: updatedMessages.map(m => ({ role: m.role, content: m.content }))
-        }),
-      });
+  try {
+    const errorData = await response.json();
 
-      if (!response.ok) {
-        throw new Error("Erro na comunicação com o servidor.");
-      }
-
-      const data = await response.json();
-      
-      const assistantMsg: Message = {
-        id: (Date.now() + 1).toString(),
-        role: "assistant",
-        content: data.content,
-        timestamp: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
-      };
-
-      setMessages(prev => [...prev, assistantMsg]);
-    } catch (e: any) {
-      console.error(e);
-      setError("Não foi possível conectar com o Irmão Teófilo agora. Verifique sua conexão ou tente novamente.");
-    } finally {
-      setIsLoading(false);
+    if (
+      typeof errorData?.remainingCredits === "number" &&
+      Number.isFinite(errorData.remainingCredits)
+    ) {
+      onCreditsChange?.(errorData.remainingCredits);
     }
-  };
+
+    if (
+      typeof errorData?.error === "string" &&
+      errorData.error.trim()
+    ) {
+      errorMessage = errorData.error.trim();
+    }
+  } catch {
+    // Resposta sem JSON.
+  }
+
+  throw new Error(errorMessage);
+}
+
+
+
+    
+
+const data = await response.json();
+
+if (
+  typeof data?.remainingCredits === "number" &&
+  Number.isFinite(data.remainingCredits)
+) {
+  onCreditsChange?.(data.remainingCredits);
+}
+
+if (
+  typeof data?.content !== "string" ||
+  !data.content.trim()
+) {
+
+
+
+
+      throw new Error(
+        "O servidor não enviou uma resposta válida."
+      );
+    }
+
+    const assistantMsg: Message = {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content: data.content.trim(),
+      timestamp: new Date().toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    };
+
+    setMessages((previousMessages) => [
+      ...previousMessages,
+      assistantMsg,
+    ]);
+  
+
+} catch (error: unknown) {
+  console.error("Erro ao enviar mensagem:", error);
+
+  setMessages(previousMessages);
+  setInput(cleanText);
+
+  setError(
+    error instanceof Error
+      ? error.message
+      : "Não foi possível conectar com o Irmão Teófilo."
+  );
+} finally {
+
+
+
+    setIsLoading(false);
+  }
+};
+
+
+
+
+
+
+
+
 
   const clearChat = () => {
-    if (window.confirm("Deseja limpar todo o histórico de conversa com o Irmão Teófilo?")) {
-      setMessages([]);
-      localStorage.removeItem("teofilo_chat_history");
-    }
-  };
+  if (
+    window.confirm(
+      "Deseja limpar todo o histórico de conversa com o Irmão Teófilo?"
+    )
+  ) {
+    const storageKey = getChatStorageKey();
+
+    setMessages([]);
+    localStorage.removeItem(storageKey);
+  }
+};
 
   return (
     <div className="flex flex-col h-[calc(100vh-180px)] w-full bg-white rounded-2xl border border-nature-border shadow-sm overflow-hidden" id="chat-section">
@@ -281,16 +429,21 @@ headers: {
   className="relative border-t border-amber-500/50 bg-[#FFF9E9] p-3 sm:p-4"
   id="chat-input-form"
 >
-  {/* Brilho discreto */}
   <div className="pointer-events-none absolute inset-x-3 top-1/2 h-10 -translate-y-1/2 rounded-2xl bg-amber-400/10 blur-lg animate-pulse sm:inset-x-4" />
 
   <div className="relative flex flex-col gap-3 rounded-2xl border-2 border-amber-500 bg-white p-2 shadow-[0_0_18px_rgba(245,158,11,0.45)] transition-all duration-300 focus-within:border-yellow-400 focus-within:shadow-[0_0_25px_rgba(250,204,21,0.65)] sm:flex-row sm:items-center">
-
     <div className="flex min-w-0 flex-1 items-center px-3">
       <input
         type="text"
         value={input}
-        onChange={(e) => setInput(e.target.value)}
+        onChange={(e) => {
+          const newValue = e.target.value;
+
+          if (newValue.length <= 4000) {
+            setInput(newValue);
+          }
+        }}
+        maxLength={4000}
         placeholder="Escreva sua mensagem ao Irmão Teófilo..."
         disabled={isLoading}
         className="min-w-0 flex-1 bg-transparent px-1 py-3 text-sm font-medium text-nature-text outline-none placeholder:text-amber-700/80 sm:text-base md:text-lg"
@@ -308,14 +461,24 @@ headers: {
       <Send className="h-5 w-5 shrink-0" />
       <span>Enviar</span>
     </button>
-
   </div>
 
-  <p className="relative mt-2 text-center text-[10px] font-bold uppercase tracking-widest text-amber-800 sm:text-xs">
-    Faça sua pergunta ao Irmão Teófilo
-  </p>
-</form>
+  <div className="relative mt-2 flex items-center justify-between gap-3 px-1">
+    <p className="text-[10px] font-bold uppercase tracking-widest text-amber-800 sm:text-xs">
+      Faça sua pergunta ao Irmão Teófilo
+    </p>
 
+    <span
+      className={`text-[10px] font-semibold ${
+        input.length >= 3800
+          ? "text-red-700"
+          : "text-amber-800"
+      }`}
+    >
+      {input.length}/4000
+    </span>
+  </div>
+</form>
 
 
 

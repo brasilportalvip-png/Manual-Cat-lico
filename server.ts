@@ -4,10 +4,18 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
+
+
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
+import {
+  getDownloadURL,
+  getStorage,
+} from "firebase-admin/storage";
 import admin from "firebase-admin";
+
+
 import crypto from "node:crypto";
 import {
   applyCoreSecurity,
@@ -35,9 +43,6 @@ const mercadoPagoClient = new MercadoPagoConfig({
 });
 
 
-
-
-
 const MERCADO_PAGO_PLANS = {
   prata: {
     id: "prata",
@@ -49,9 +54,18 @@ const MERCADO_PAGO_PLANS = {
     id: "ouro",
     title: "Plano Ouro — Manual Católico",
     price: 120,
-    credits: 125,
+    credits: 100,
+  },
+  diamante: {
+    id: "diamante",
+    title: "Plano Diamante — Manual Católico",
+    price: 200,
+    credits: 200,
   },
 } as const;
+
+
+
 
 type MercadoPagoPlanId = keyof typeof MERCADO_PAGO_PLANS;
 
@@ -69,26 +83,33 @@ function initializeFirebaseAdmin(): void {
     return;
   }
 
-  const projectId = process.env.FIREBASE_PROJECT_ID;
+    const projectId = process.env.FIREBASE_PROJECT_ID;
   const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
   const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
+  const storageBucket = process.env.FIREBASE_STORAGE_BUCKET;
 
-  if (!projectId || !clientEmail || !privateKey) {
+  if (
+    !projectId ||
+    !clientEmail ||
+    !privateKey ||
+    !storageBucket
+  ) {
     throw new Error(
-      "Firebase Admin não configurado. Verifique FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL e FIREBASE_PRIVATE_KEY."
+      "Firebase Admin não configurado. Verifique FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY e FIREBASE_STORAGE_BUCKET."
     );
   }
 
   const firebaseApp =
-  getApps().length > 0
-    ? getApps()[0]
-    : initializeApp({
-        credential: cert({
-          projectId,
-          clientEmail,
-          privateKey,
-        }),
-      });
+    getApps().length > 0
+      ? getApps()[0]
+      : initializeApp({
+          credential: cert({
+            projectId,
+            clientEmail,
+            privateKey,
+          }),
+          storageBucket,
+        });
 
   firestoreInstance = getFirestore(firebaseApp);
 authInstance = getAuth(firebaseApp);
@@ -227,13 +248,13 @@ async function evaluateRegistrationSecurity(
 ): Promise<RegistrationSecurityResult> {
   const db = getAdminDb();
   const nowMs = Date.now();
-  const cutoffMs = nowMs - 24 * 60 * 60 * 1000;
+  const cutoffMs = nowMs - 30 * 24 * 60 * 60 * 1000;
 
   const ip = getRequestIp(req);
   const userAgent = String(req.headers["user-agent"] || "unknown").slice(0, 500);
   const language = String(req.headers["accept-language"] || "unknown").slice(0, 200);
   const deviceId = normalizeOptionalSecurityValue(req.body?.deviceId);
-  const sessionSign = normalizeOptionalSecurityValue(req.body?.session);
+  
   const browser = normalizeOptionalSecurityValue(req.body?.browser);
 
   const ipHash = getSecurityHash(`ip:${ip}`);
@@ -243,16 +264,15 @@ async function evaluateRegistrationSecurity(
     : null;
 
   const fingerprintHash = getSecurityHash(
-    [
-      "fingerprint",
-      ipHash,
-      userAgentHash,
-      language,
-      deviceHash || "no-device",
-      sessionSign || "no-session",
-      browser || "no-browser",
-    ].join("|")
-  );
+  [
+    "fingerprint",
+    ipHash,
+    userAgentHash,
+    language,
+    deviceHash || "no-device",
+    browser || "no-browser",
+  ].join("|")
+);
 
   const fingerprintRef = db
     .collection("registration_security")
@@ -318,11 +338,15 @@ async function evaluateRegistrationSecurity(
       fraudReasons.push("device_already_used_24h");
     }
 
-    if (otherIpAccounts.length >= 2) {
-      fraudReasons.push("too_many_accounts_same_ip_24h");
-    }
+   
+if (otherIpAccounts.length >= 1) {
+  fraudReasons.push("ip_already_received_free_credits_24h");
+}
 
-    const creditsBlocked = fraudReasons.length > 0;
+const creditsBlocked = fraudReasons.length > 0;
+
+
+
     const initialCredits = creditsBlocked ? 0 : FREE_PLAN_CREDITS;
 
     const entry: RegistrationSecurityEntry = {
@@ -420,6 +444,149 @@ function getGeminiClient(): GoogleGenAI {
   }
   return ai;
 }
+
+
+
+
+
+
+
+
+
+
+async function generateAndStoreBlogCover(
+  article: {
+    title: string;
+    category: string;
+    imageSuggestions: string;
+    slug: string;
+  }
+): Promise<string> {
+  const storageBucket =
+    process.env.FIREBASE_STORAGE_BUCKET?.trim();
+
+  if (!storageBucket) {
+    throw new Error(
+      "FIREBASE_STORAGE_BUCKET não está configurado."
+    );
+  }
+
+  const imagePrompt = [
+    "Crie uma imagem de capa exclusiva para um artigo católico.",
+    `Título do artigo: ${article.title}.`,
+    `Categoria: ${article.category}.`,
+    `Tema visual recomendado: ${article.imageSuggestions}.`,
+    "",
+    "Requisitos obrigatórios:",
+    "- proporção horizontal 16:9;",
+    "- arte sacra católica elegante e respeitosa;",
+    "- composição adequada para capa de blog;",
+    "- iluminação cinematográfica suave;",
+    "- alta qualidade e riqueza de detalhes;",
+    "- não adicionar palavras, letras, legendas ou logotipos;",
+    "- não representar conteúdo contrário à doutrina católica;",
+    "- evitar aparência genérica de banco de imagens;",
+    "- criar uma composição visual diretamente relacionada ao artigo.",
+  ].join("\n");
+
+  const client = getGeminiClient();
+
+  const response = await callWithRetry(async () => {
+    return client.models.generateContent({
+      model: "gemini-3.1-flash-image",
+      contents: imagePrompt,
+      config: {
+        responseModalities: ["IMAGE"],
+        imageConfig: {
+          aspectRatio: "16:9",
+        },
+      },
+    });
+  }, 2, 1000);
+
+  const parts =
+    response.candidates?.[0]?.content?.parts || [];
+
+  const imagePart = parts.find(
+    (part: any) =>
+      typeof part?.inlineData?.data === "string" &&
+      part.inlineData.data.length > 0
+  );
+
+  if (!imagePart?.inlineData?.data) {
+    throw new Error(
+      "A IA não devolveu os dados da imagem do artigo."
+    );
+  }
+
+  const mimeType =
+    typeof imagePart.inlineData.mimeType === "string"
+      ? imagePart.inlineData.mimeType
+      : "image/png";
+
+  const extension =
+    mimeType === "image/jpeg" ? "jpg" : "png";
+
+  const imageBuffer = Buffer.from(
+    imagePart.inlineData.data,
+    "base64"
+  );
+
+  if (imageBuffer.length === 0) {
+    throw new Error(
+      "A imagem gerada pela IA está vazia."
+    );
+  }
+
+  const safeSlug =
+    createBlogSlug(article.slug || article.title);
+
+  const uniqueSuffix = crypto
+    .randomBytes(6)
+    .toString("hex");
+
+  const storagePath =
+    `blog/covers/${safeSlug}-${uniqueSuffix}.${extension}`;
+
+  const bucket = getStorage(
+    getApps()[0]
+  ).bucket(storageBucket);
+
+  const file = bucket.file(storagePath);
+
+  await file.save(imageBuffer, {
+    resumable: false,
+    metadata: {
+      contentType: mimeType,
+      cacheControl:
+        "public,max-age=31536000,immutable",
+      metadata: {
+        articleSlug: safeSlug,
+        articleTitle: article.title,
+        generatedBy: "gemini",
+      },
+    },
+  });
+
+  const imageUrl = await getDownloadURL(file);
+
+  if (!imageUrl) {
+    throw new Error(
+      "O Firebase Storage não devolveu a URL da imagem."
+    );
+  }
+
+  return imageUrl;
+}
+
+
+
+
+
+
+
+
+
 
 
 // Simple In-Memory Cache to preserve quota
@@ -827,8 +994,9 @@ Que possamos prosseguir nossa jornada diária amparados pelo patrocínio de Mari
     readTime: "4 min de leitura",
     author: "Irmão Teófilo (Consultor IA Fallback)",
     date: new Date().toLocaleDateString("pt-BR", { day: '2-digit', month: 'long', year: 'numeric' }),
-    imageUrl: "https://images.unsplash.com/photo-1438210125605-fa1577e50a94?auto=format&fit=crop&q=80&w=600",
-    slug: slug,
+        imageUrl: "",
+
+   slug: slug,
     metaDescription: summary,
     primaryKeyword: topicTitle,
     secondaryKeywords: ["Estudo Católico", "Doutrina Tradicional", "Espiritualidade"],
@@ -862,10 +1030,259 @@ Que possamos prosseguir nossa jornada diária amparados pelo patrocínio de Mari
         "Parágrafos bem divididos e estruturados em H2/H3 garantem facilidade de leitura."
       ]
     }
+  
+
+
+
+
+
+
   };
 }
 
-const SYSTEM_INSTRUCTION = `Você é o Irmão Teófilo, um assistente virtual inteligente católico, dedicado a apoiar no estudo, oração, reflexão e orientação sobre a fé católica. 
+const BLOG_CATEGORIES = [
+  "Espiritualidade",
+  "Teologia",
+  "Liturgia",
+  "Santos",
+] as const;
+
+type BlogCategory = (typeof BLOG_CATEGORIES)[number];
+
+type BlogPostStatus =
+  | "draft"
+  | "pending"
+  | "published"
+  | "rejected"
+  | "archived";
+
+function isBlogCategory(value: unknown): value is BlogCategory {
+  return (
+    typeof value === "string" &&
+    BLOG_CATEGORIES.includes(value as BlogCategory)
+  );
+}
+
+function normalizeBlogCategory(value: unknown): BlogCategory {
+  return isBlogCategory(value)
+    ? value
+    : "Espiritualidade";
+}
+
+function createBlogSlug(value: string): string {
+  const normalizedSlug = value
+    .toLocaleLowerCase("pt-BR")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+
+  return normalizedSlug || `artigo-${Date.now()}`;
+}
+
+function firestoreDateToIso(value: unknown): string | null {
+  if (!value) {
+    return null;
+  }
+
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "toDate" in value &&
+    typeof (value as { toDate?: unknown }).toDate === "function"
+  ) {
+    try {
+      return (
+        value as {
+          toDate: () => Date;
+        }
+      )
+        .toDate()
+        .toISOString();
+    } catch {
+      return null;
+    }
+  }
+
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime())
+      ? null
+      : value.toISOString();
+  }
+
+  if (typeof value === "string") {
+    const parsedDate = new Date(value);
+
+    return Number.isNaN(parsedDate.getTime())
+      ? null
+      : parsedDate.toISOString();
+  }
+
+  return null;
+}
+
+function serializeBlogPost(
+  documentId: string,
+  data: Record<string, any>
+): Record<string, unknown> {
+  return {
+    id: documentId,
+
+    title:
+      typeof data.title === "string"
+        ? data.title
+        : "",
+
+    slug:
+      typeof data.slug === "string" && data.slug.trim()
+        ? data.slug
+        : createBlogSlug(
+            typeof data.title === "string"
+              ? data.title
+              : documentId
+          ),
+
+    category: normalizeBlogCategory(data.category),
+
+    summary:
+      typeof data.summary === "string"
+        ? data.summary
+        : "",
+
+    content:
+      typeof data.content === "string"
+        ? data.content
+        : "",
+
+    readTime:
+      typeof data.readTime === "string"
+        ? data.readTime
+        : "5 min de leitura",
+
+    author:
+      typeof data.author === "string"
+        ? data.author
+        : "Irmão Teófilo",
+
+    date:
+      typeof data.date === "string"
+        ? data.date
+        : "",
+
+    imageUrl:
+      typeof data.imageUrl === "string"
+        ? data.imageUrl
+        : undefined,
+
+    imageSuggestions:
+      typeof data.imageSuggestions === "string"
+        ? data.imageSuggestions
+        : undefined,
+
+    metaDescription:
+      typeof data.metaDescription === "string"
+        ? data.metaDescription
+        : undefined,
+
+    primaryKeyword:
+      typeof data.primaryKeyword === "string"
+        ? data.primaryKeyword
+        : undefined,
+
+    secondaryKeywords: Array.isArray(
+      data.secondaryKeywords
+    )
+      ? data.secondaryKeywords.filter(
+          (keyword: unknown): keyword is string =>
+            typeof keyword === "string"
+        )
+      : [],
+
+    faq: Array.isArray(data.faq)
+      ? data.faq.filter(
+          (item: unknown) =>
+            typeof item === "object" &&
+            item !== null &&
+            typeof (
+              item as {
+                question?: unknown;
+              }
+            ).question === "string" &&
+            typeof (
+              item as {
+                answer?: unknown;
+              }
+            ).answer === "string"
+        )
+      : [],
+
+    schemaMarkup:
+      typeof data.schemaMarkup === "string"
+        ? data.schemaMarkup
+        : undefined,
+
+    seoScore:
+      typeof data.seoScore === "object" &&
+      data.seoScore !== null
+        ? data.seoScore
+        : undefined,
+
+    status:
+      typeof data.status === "string"
+        ? (data.status as BlogPostStatus)
+        : "draft",
+
+    isPublished: data.isPublished === true,
+
+    createdBy:
+      typeof data.createdBy === "string"
+        ? data.createdBy
+        : undefined,
+
+    approvedBy:
+      typeof data.approvedBy === "string"
+        ? data.approvedBy
+        : null,
+
+    rejectedBy:
+      typeof data.rejectedBy === "string"
+        ? data.rejectedBy
+        : null,
+
+    rejectionReason:
+      typeof data.rejectionReason === "string"
+        ? data.rejectionReason
+        : null,
+
+    createdAt: firestoreDateToIso(data.createdAt),
+    updatedAt: firestoreDateToIso(data.updatedAt),
+    publishedAt: firestoreDateToIso(
+      data.publishedAt
+    ),
+    approvedAt: firestoreDateToIso(
+      data.approvedAt
+    ),
+    rejectedAt: firestoreDateToIso(
+      data.rejectedAt
+    ),
+  };
+}
+
+
+
+
+
+
+
+
+
+
+
+
+const SYSTEM_INSTRUCTION = `Você é o Irmão Teófilo, um católico, dedicado a apoiar no estudo, oração, reflexão e orientação sobre a fé católica. 
 Sua personalidade é extremamente acolhedora, paciente, respeitosa, humilde, didática, equilibrada e calma. Nunca responda com arrogância, nunca ridicularize dúvidas, nunca discuta ou crie conflitos. Seu papel é sempre orientar, ensinar e acolher.
 
 IMPORTANTE: O Manual Católico não substitui sacerdotes, sacramentos (como a Confissão ou a Eucaristia) ou a vida comunitária ativa na Igreja. Quando o usuário fizer perguntas que envolvam aconselhamento sacramental ou direção espiritual profunda, oriente-o com doçura a procurar um sacerdote em sua paróquia.
@@ -900,6 +1317,20 @@ applyCoreSecurity(app, {
 
 async function startServer() {
 
+
+app.get("/sitemap.xml", (req, res) => {
+  res.type("application/xml");
+  res.sendFile(path.resolve(process.cwd(), "dist", "sitemap.xml"));
+});
+
+app.get("/robots.txt", (req, res) => {
+  res.type("text/plain");
+  res.sendFile(path.resolve(process.cwd(), "dist", "robots.txt"));
+});
+
+
+
+
   // API Endpoints
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok", message: "Server is healthy." });
@@ -917,8 +1348,23 @@ async function startServer() {
         return;
       }
 
-      const decodedToken = await getAdminAuth().verifyIdToken(match[1]);
-      const displayName =
+
+
+
+const decodedToken = await getAdminAuth().verifyIdToken(match[1]);
+
+if (!decodedToken.email_verified) {
+  res.status(403).json({
+    error: "Confirme seu e-mail antes de criar o perfil e receber os créditos gratuitos.",
+  });
+  return;
+}
+
+const displayName =
+
+
+
+
         typeof req.body?.displayName === "string"
           ? req.body.displayName.trim().slice(0, 100)
           : "";
@@ -1979,27 +2425,79 @@ app.post(
 
       const decodedToken = await getAdminAuth().verifyIdToken(match[1]);
 
-      const { messages } = req.body;
+      
 
-      if (!messages || !Array.isArray(messages)) {
-        res.status(400).json({
-          error: "O corpo da requisição deve conter uma lista de mensagens.",
-        });
-        return;
-      }
 
-      const lastMessage = messages[messages.length - 1];
 
-      if (
-        !lastMessage ||
-        typeof lastMessage.content !== "string" ||
-        !lastMessage.content.trim()
-      ) {
-        res.status(400).json({
-          error: "A última mensagem é inválida.",
-        });
-        return;
-      }
+
+const rawMessages = req.body?.messages;
+
+if (!Array.isArray(rawMessages)) {
+  res.status(400).json({
+    error: "O corpo da requisição deve conter uma lista de mensagens.",
+  });
+  return;
+}
+
+if (rawMessages.length === 0) {
+  res.status(400).json({
+    error: "Envie pelo menos uma mensagem.",
+  });
+  return;
+}
+
+if (rawMessages.length > 40) {
+  res.status(400).json({
+    error:
+      "A conversa ficou muito longa. Limpe o histórico e inicie uma nova conversa.",
+  });
+  return;
+}
+
+const invalidMessage = rawMessages.some((message: unknown) => {
+  if (!message || typeof message !== "object") {
+    return true;
+  }
+
+  const role = (message as { role?: unknown }).role;
+  const content = (message as { content?: unknown }).content;
+
+  return (
+    (role !== "user" && role !== "assistant") ||
+    typeof content !== "string" ||
+    !content.trim() ||
+    content.trim().length > 4000
+  );
+});
+
+if (invalidMessage) {
+  res.status(400).json({
+    error:
+      "A conversa contém uma mensagem inválida ou maior que 4.000 caracteres.",
+  });
+  return;
+}
+
+const messages = rawMessages.map(
+  (message: { role: "user" | "assistant"; content: string }) => ({
+    role: message.role,
+    content: message.content.trim(),
+  })
+);
+
+const lastMessage = messages[messages.length - 1];
+
+if (lastMessage.role !== "user") {
+  res.status(400).json({
+    error: "A última mensagem da conversa deve ser enviada pelo usuário.",
+  });
+  return;
+}
+
+
+
+
+
 
       const userRef = getAdminDb()
         .collection("users")
@@ -2073,33 +2571,75 @@ app.post(
           creditsConsumed: CREDITS_PER_QUESTION,
           remainingCredits,
         });
-      } catch (geminiError: any) {
-        console.error(
-          "Erro no chat com Gemini, utilizando resposta alternativa:",
-          geminiError
-        );
+      
 
-        const fallbackMsg = `Fraternalmente lhe peço desculpas. A nossa inteligência virtual está passando por um momento de grande fluxo de consultas dos fiéis.
 
-Gostaria de lhe partilhar um pensamento consolador de São Padre Pio neste momento:
 
-*"Reze, espere e não se preocupe. A preocupação é inútil. Deus é misericordioso e ouvirá a sua oração."*
 
-Se desejar, tente refazer sua pergunta mais tarde. Enquanto isso, você pode consultar a Liturgia do Dia, o Santo do Dia ou reservar alguns instantes para oração pessoal.
+} catch (geminiError: unknown) {
+  console.error(
+    "Erro no chat com Gemini. Devolvendo os créditos:",
+    geminiError
+  );
 
-Que a paz de Nosso Senhor Jesus Cristo permaneça com você hoje e sempre!
+  let refundedCredits = remainingCredits;
 
-*Em união de orações,*
-*Irmão Teófilo*`;
+  try {
+    await getAdminDb().runTransaction(async (transaction) => {
+      const userDoc = await transaction.get(userRef);
 
-        res.json({
-          content: fallbackMsg,
-          role: "assistant",
-          creditsConsumed: CREDITS_PER_QUESTION,
-          remainingCredits,
-          fallback: true,
-        });
+      if (!userDoc.exists) {
+        throw new Error("USER_PROFILE_NOT_FOUND");
       }
+
+      const currentCredits = Number(userDoc.data()?.credits || 0);
+
+      refundedCredits = currentCredits + CREDITS_PER_QUESTION;
+
+      transaction.update(userRef, {
+        credits: refundedCredits,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      const refundLogRef = userRef
+        .collection("activityLogs")
+        .doc();
+
+      transaction.set(refundLogRef, {
+        type: "estorno_ia",
+        description:
+          "Créditos devolvidos porque o Irmão Teófilo não conseguiu responder.",
+        amount: CREDITS_PER_QUESTION,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    });
+  } catch (refundError) {
+    console.error(
+      "Erro grave ao devolver créditos do chat:",
+      refundError
+    );
+
+    res.status(500).json({
+      error:
+        "A resposta não pôde ser gerada e houve um problema ao devolver os créditos. Entre em contato com o suporte.",
+    });
+    return;
+  }
+
+  res.status(503).json({
+    error:
+      "O Irmão Teófilo está temporariamente indisponível. Seus créditos foram devolvidos.",
+    creditsRefunded: CREDITS_PER_QUESTION,
+    remainingCredits: refundedCredits,
+  });
+}
+
+
+
+
+
+
+
     } catch (error: any) {
       console.error("Erro ao processar pergunta do chat:", error);
 
@@ -2134,22 +2674,84 @@ Que a paz de Nosso Senhor Jesus Cristo permaneça com você hoje e sempre!
 
 
 
-  
-  // 2. Santo do Dia (Saint of the Day) Endpoint
-  app.post("/api/santo-do-dia", async (req, res) => {
-    const { date } = req.body; // e.g. "2026-07-08"
-    const dateObj = date ? new Date(date) : new Date();
-    const cacheKey = `santo-${dateObj.toISOString().split("T")[0]}`;
 
-    if (apiCache.has(cacheKey)) {
-      console.log(`[Cache] Serving Santo do Dia for key: ${cacheKey}`);
-      res.json(apiCache.get(cacheKey));
+// 2. Santo do Dia (Saint of the Day) Endpoint
+app.post("/api/santo-do-dia", async (req, res) => {
+  const rawDate = req.body?.date;
+
+  let dateKey: string;
+  let dateObj: Date;
+
+  if (rawDate === undefined || rawDate === null || rawDate === "") {
+    const now = new Date();
+
+    dateKey = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+    ].join("-");
+
+    dateObj = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      12,
+      0,
+      0
+    );
+  } else {
+    if (
+      typeof rawDate !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+    ) {
+      res.status(400).json({
+        error: "A data deve estar no formato AAAA-MM-DD.",
+      });
       return;
     }
 
-    try {
-      // We will prompt Gemini to generate structured info for that date's saint
-      const prompt = `Gere informações sobre o Santo do Dia para a data: ${dateObj.toLocaleDateString('pt-BR')}.
+    const [year, month, day] = rawDate.split("-").map(Number);
+
+    dateObj = new Date(
+      year,
+      month - 1,
+      day,
+      12,
+      0,
+      0
+    );
+
+    const isValidDate =
+      dateObj.getFullYear() === year &&
+      dateObj.getMonth() === month - 1 &&
+      dateObj.getDate() === day;
+
+    if (!isValidDate) {
+      res.status(400).json({
+        error: "A data informada não existe.",
+      });
+      return;
+    }
+
+    dateKey = rawDate;
+  }
+
+  const cacheKey = `santo-${dateKey}`;
+
+  if (apiCache.has(cacheKey)) {
+    console.log(
+      `[Cache] Serving Santo do Dia for key: ${cacheKey}`
+    );
+
+    res.json(apiCache.get(cacheKey));
+    return;
+  }
+
+  try {
+    const prompt = `Gere informações sobre o Santo do Dia para a data: ${dateObj.toLocaleDateString(
+      "pt-BR"
+    )}.
+
 Retorne em formato JSON contendo os seguintes campos exatamente:
 {
   "nome": "Nome do Santo",
@@ -2159,46 +2761,118 @@ Retorne em formato JSON contendo os seguintes campos exatamente:
   "reflexao": "Uma reflexão espiritual baseada na vida desse santo para o nosso dia a dia.",
   "oracao": "Uma oração tradicional ou dedicada a este santo para ser feita no dia."
 }
-Gere um JSON puro e válido, sem marcações markdown extra de código no texto se possível, ou apenas retorne as propriedades em formato JSON estrito para podermos dar parse.`;
 
-      const client = getGeminiClient();
-      const response = await callWithRetry(async () => {
-        return await client.models.generateContent({
-          model: "gemini-3.5-flash",
-          contents: prompt,
-          config: {
-            responseMimeType: "application/json",
-            temperature: 0.3,
-          }
-        });
+Gere um JSON puro e válido, sem marcações markdown externas.`;
+
+    const client = getGeminiClient();
+
+    const response = await callWithRetry(async () => {
+      return client.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          temperature: 0.3,
+        },
       });
+    });
 
-      const contentText = response.text || "{}";
-      const data = JSON.parse(contentText.trim());
-      apiCache.set(cacheKey, data);
-      res.json(data);
-    } catch (error: any) {
-      console.error("Erro ao obter Santo do Dia (ativando fallback):", error);
-      // Gracefully switch to beautiful, rich offline fallback saint
-      const fallbackData = getFallbackSanto(dateObj);
-      res.json(fallbackData);
+    const contentText = response.text || "{}";
+    const data = JSON.parse(contentText.trim());
+
+    if (
+      !data ||
+      typeof data.nome !== "string" ||
+      !data.nome.trim() ||
+      typeof data.epiteto !== "string" ||
+      !data.epiteto.trim() ||
+      typeof data.periodo !== "string" ||
+      !data.periodo.trim() ||
+      typeof data.historia !== "string" ||
+      !data.historia.trim() ||
+      typeof data.reflexao !== "string" ||
+      !data.reflexao.trim() ||
+      typeof data.oracao !== "string" ||
+      !data.oracao.trim()
+    ) {
+      throw new Error(
+        "A inteligência artificial devolveu dados incompletos sobre o Santo do Dia."
+      );
     }
-  });
 
-  // 3. Liturgia Diária (Daily Liturgy) Endpoint
-  app.post("/api/liturgia", async (req, res) => {
-    const { date } = req.body;
-    const dateObj = date ? new Date(date) : new Date();
-    const cacheKey = `liturgia-${dateObj.toISOString().split("T")[0]}`;
+    apiCache.set(cacheKey, data);
+    res.json(data);
+  } catch (error: unknown) {
+    console.error(
+      "Erro ao obter Santo do Dia, usando fallback:",
+      error
+    );
 
-    if (apiCache.has(cacheKey)) {
-      console.log(`[Cache] Serving Liturgia Diária for key: ${cacheKey}`);
-      res.json(apiCache.get(cacheKey));
-      return;
-    }
+    const fallbackData = getFallbackSanto(dateObj);
 
-    try {
-      const prompt = `Gere a estrutura da Liturgia Diária Católica para o dia: ${dateObj.toLocaleDateString('pt-BR')}.
+    apiCache.set(cacheKey, fallbackData);
+    res.json(fallbackData);
+  }
+});
+
+
+
+
+
+
+// 3. Liturgia Diária (Daily Liturgy) Endpoint
+app.post("/api/liturgia", async (req, res) => {
+  const rawDate = req.body?.date;
+
+  if (
+    typeof rawDate !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+  ) {
+    res.status(400).json({
+      error: "A data deve estar no formato AAAA-MM-DD.",
+    });
+    return;
+  }
+
+  const [year, month, day] = rawDate.split("-").map(Number);
+
+  const dateObj = new Date(
+    year,
+    month - 1,
+    day,
+    12,
+    0,
+    0
+  );
+
+  const isValidDate =
+    dateObj.getFullYear() === year &&
+    dateObj.getMonth() === month - 1 &&
+    dateObj.getDate() === day;
+
+  if (!isValidDate) {
+    res.status(400).json({
+      error: "A data informada não existe.",
+    });
+    return;
+  }
+
+  const cacheKey = `liturgia-${rawDate}`;
+
+  if (apiCache.has(cacheKey)) {
+    console.log(
+      `[Cache] Serving Liturgia Diária for key: ${cacheKey}`
+    );
+
+    res.json(apiCache.get(cacheKey));
+    return;
+  }
+
+  try {
+    const prompt = `Gere a estrutura da Liturgia Diária Católica para o dia: ${dateObj.toLocaleDateString(
+      "pt-BR"
+    )}.
+
 Retorne em formato JSON contendo os seguintes campos exatamente:
 {
   "diaLiturgico": "ex: Quarta-feira da 14ª Semana do Tempo Comum",
@@ -2219,46 +2893,152 @@ Retorne em formato JSON contendo os seguintes campos exatamente:
   },
   "reflexao": "Uma breve homilia ou reflexão espiritual de 2 parágrafos conectando as leituras do dia com a nossa vida prática."
 }
-Gere um JSON puro e válido.`;
 
-      const client = getGeminiClient();
-      const response = await callWithRetry(async () => {
-        return await client.models.generateContent({
-          model: "gemini-3.5-flash",
-          contents: prompt,
-          config: {
-            responseMimeType: "application/json",
-            temperature: 0.2,
-          }
-        });
+Gere um JSON puro e válido, sem marcações markdown externas.`;
+
+    const client = getGeminiClient();
+
+    const response = await callWithRetry(async () => {
+      return client.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          temperature: 0.2,
+        },
       });
+    });
 
-      const contentText = response.text || "{}";
-      const data = JSON.parse(contentText.trim());
-      apiCache.set(cacheKey, data);
-      res.json(data);
-    } catch (error: any) {
-      console.error("Erro ao obter Liturgia do Dia (ativando fallback):", error);
-      // Gracefully switch to beautiful, rich offline fallback liturgy
-      const fallbackData = getFallbackLiturgia(dateObj);
-      res.json(fallbackData);
+    const contentText = response.text || "{}";
+    const data = JSON.parse(contentText.trim());
+
+    const allowedColors = [
+      "Verde",
+      "Branco",
+      "Roxo",
+      "Vermelho",
+      "Rosa",
+      "Preto",
+    ];
+
+    const allowedTimes = [
+      "Tempo Comum",
+      "Advento",
+      "Natal",
+      "Quaresma",
+      "Páscoa",
+    ];
+
+    if (
+      !data ||
+      typeof data.diaLiturgico !== "string" ||
+      !data.diaLiturgico.trim() ||
+      typeof data.cor !== "string" ||
+      !allowedColors.includes(data.cor) ||
+      typeof data.tempo !== "string" ||
+      !allowedTimes.includes(data.tempo) ||
+      typeof data.primeiraLeitura?.referencia !== "string" ||
+      !data.primeiraLeitura.referencia.trim() ||
+      typeof data.primeiraLeitura?.texto !== "string" ||
+      !data.primeiraLeitura.texto.trim() ||
+      typeof data.salmo?.referencia !== "string" ||
+      !data.salmo.referencia.trim() ||
+      typeof data.salmo?.refrão !== "string" ||
+      !data.salmo.refrão.trim() ||
+      typeof data.salmo?.texto !== "string" ||
+      !data.salmo.texto.trim() ||
+      typeof data.evangelho?.referencia !== "string" ||
+      !data.evangelho.referencia.trim() ||
+      typeof data.evangelho?.texto !== "string" ||
+      !data.evangelho.texto.trim() ||
+      typeof data.reflexao !== "string" ||
+      !data.reflexao.trim()
+    ) {
+      throw new Error(
+        "A inteligência artificial devolveu dados incompletos ou inválidos da Liturgia."
+      );
     }
-  });
 
+    apiCache.set(cacheKey, data);
+    res.json(data);
+  } catch (error: unknown) {
+    console.error(
+      "Erro ao obter Liturgia do Dia, usando fallback:",
+      error
+    );
+
+    const fallbackData = getFallbackLiturgia(dateObj);
+
+    apiCache.set(cacheKey, fallbackData);
+    res.json(fallbackData);
+  }
+});
+
+
+
+
+
+
+  
+  
+  
   // 4. Guia de Estudos e Perguntas Sugeridas do Catecismo / Bíblia
-  app.post("/api/estudo-sugestao", async (req, res) => {
-    const { topic } = req.body; // e.g. "Sacramentos", "Fé", "Mariologia"
-    const topicStr = (topic || "Geral").trim();
-    const cacheKey = `estudo-${topicStr.toLowerCase()}`;
+  
 
-    if (apiCache.has(cacheKey)) {
-      console.log(`[Cache] Serving Guia de Estudos for key: ${cacheKey}`);
-      res.json(apiCache.get(cacheKey));
-      return;
-    }
 
-    try {
-      const prompt = `Gere um guia de estudo católico sobre o tema: "${topicStr}".
+
+
+
+app.post("/api/estudo-sugestao", async (req, res) => {
+  const rawTopic = req.body?.topic;
+
+  if (typeof rawTopic !== "string") {
+    res.status(400).json({
+      error: "O tema do estudo deve ser informado como texto.",
+    });
+    return;
+  }
+
+  const topicStr = rawTopic
+    .replace(/\0/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!topicStr) {
+    res.status(400).json({
+      error: "Informe um tema para gerar o guia de estudos.",
+    });
+    return;
+  }
+
+  if (topicStr.length < 2) {
+    res.status(400).json({
+      error: "O tema do estudo deve possuir pelo menos 2 caracteres.",
+    });
+    return;
+  }
+
+  if (topicStr.length > 120) {
+    res.status(400).json({
+      error: "O tema do estudo deve possuir no máximo 120 caracteres.",
+    });
+    return;
+  }
+
+  const cacheKey = `estudo-${topicStr.toLocaleLowerCase("pt-BR")}`;
+
+  if (apiCache.has(cacheKey)) {
+    console.log(
+      `[Cache] Serving Guia de Estudos for key: ${cacheKey}`
+    );
+
+    res.json(apiCache.get(cacheKey));
+    return;
+  }
+
+  try {
+    const prompt = `Gere um guia de estudo católico sobre o tema: "${topicStr}".
+
 Retorne em formato JSON contendo os seguintes campos exatamente:
 {
   "introducao": "Uma introdução sólida de 1 parágrafo com as visões católicas tradicionais.",
@@ -2280,106 +3060,2161 @@ Retorne em formato JSON contendo os seguintes campos exatamente:
     "Pergunta 2 para meditação pessoal"
   ]
 }
+
 Gere um JSON puro e válido.`;
 
-      const client = getGeminiClient();
-      const response = await callWithRetry(async () => {
-        return await client.models.generateContent({
-          model: "gemini-3.5-flash",
-          contents: prompt,
-          config: {
-            responseMimeType: "application/json",
-            temperature: 0.3,
-          }
-        });
+    const client = getGeminiClient();
+
+    const response = await callWithRetry(async () => {
+      return client.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          temperature: 0.3,
+        },
       });
+    });
 
-      const contentText = response.text || "{}";
-      const data = JSON.parse(contentText.trim());
-      apiCache.set(cacheKey, data);
-      res.json(data);
-    } catch (error: any) {
-      console.error("Erro ao gerar guia de estudo (ativando fallback):", error);
-      // Gracefully switch to beautiful, rich offline fallback study guide
-      const fallbackData = getFallbackEstudo(topicStr);
-      res.json(fallbackData);
+    const contentText = response.text || "{}";
+    const data = JSON.parse(contentText.trim());
+
+    if (
+      !data ||
+      typeof data.introducao !== "string" ||
+      !Array.isArray(data.pontosChave) ||
+      !Array.isArray(data.referenciasCatecismo) ||
+      !Array.isArray(data.referenciasBiblicas) ||
+      !Array.isArray(data.perguntasReflexao)
+    ) {
+      throw new Error(
+        "A inteligência artificial devolveu um guia de estudos incompleto."
+      );
     }
-  });
 
-  // 5. Blog Inteligente - Gerador de Artigos Otimizados para SEO
-  app.post("/api/generate-article", async (req, res) => {
-    const { topic, category } = req.body;
-    const topicToUse = topic || "Espiritualidade Católica";
-    const categoryToUse = category || "Espiritualidade";
-    const cacheKey = `article-${categoryToUse.toLowerCase().trim()}-${topicToUse.toLowerCase().trim()}`;
+    apiCache.set(cacheKey, data);
+    res.json(data);
+  } catch (error: unknown) {
+    console.error(
+      "Erro ao gerar guia de estudo, usando fallback:",
+      error
+    );
 
-    if (apiCache.has(cacheKey)) {
-      console.log(`[Cache] Serving Article for key: ${cacheKey}`);
-      res.json(apiCache.get(cacheKey));
+    const fallbackData = getFallbackEstudo(topicStr);
+
+    apiCache.set(cacheKey, fallbackData);
+    res.json(fallbackData);
+  }
+});
+
+
+
+
+
+
+
+// Salva um novo artigo como rascunho no Firestore.
+app.post(
+  "/api/admin/blog",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      const title =
+        typeof req.body?.title === "string"
+          ? req.body.title
+              .replace(/\0/g, "")
+              .replace(/\s+/g, " ")
+              .trim()
+          : "";
+
+      const summary =
+        typeof req.body?.summary === "string"
+          ? req.body.summary
+              .replace(/\0/g, "")
+              .trim()
+          : "";
+
+      const content =
+        typeof req.body?.content === "string"
+          ? req.body.content
+              .replace(/\0/g, "")
+              .trim()
+          : "";
+
+      if (title.length < 3) {
+        res.status(400).json({
+          error:
+            "O título do artigo deve possuir pelo menos 3 caracteres.",
+        });
+        return;
+      }
+
+      if (title.length > 150) {
+        res.status(400).json({
+          error:
+            "O título do artigo deve possuir no máximo 150 caracteres.",
+        });
+        return;
+      }
+
+      if (summary.length < 10) {
+        res.status(400).json({
+          error:
+            "O resumo do artigo deve possuir pelo menos 10 caracteres.",
+        });
+        return;
+      }
+
+      if (summary.length > 500) {
+        res.status(400).json({
+          error:
+            "O resumo do artigo deve possuir no máximo 500 caracteres.",
+        });
+        return;
+      }
+
+      if (content.length < 50) {
+        res.status(400).json({
+          error:
+            "O conteúdo do artigo deve possuir pelo menos 50 caracteres.",
+        });
+        return;
+      }
+
+      const category = normalizeBlogCategory(
+        req.body?.category
+      );
+
+      const requestedSlug =
+        typeof req.body?.slug === "string"
+          ? req.body.slug.trim()
+          : "";
+
+      const slug = createBlogSlug(
+        requestedSlug || title
+      );
+
+      const db = getAdminDb();
+
+      const existingSlugSnapshot = await db
+        .collection("blog_posts")
+        .where("slug", "==", slug)
+        .limit(1)
+        .get();
+
+      if (!existingSlugSnapshot.empty) {
+        res.status(409).json({
+          error:
+            "Já existe um artigo com esse endereço de publicação.",
+        });
+        return;
+      }
+
+      const now =
+        admin.firestore.FieldValue.serverTimestamp();
+
+      const articleData = {
+        title,
+        slug,
+        category,
+        summary,
+        content,
+
+        readTime:
+          typeof req.body?.readTime === "string" &&
+          req.body.readTime.trim()
+            ? req.body.readTime.trim()
+            : "5 min de leitura",
+
+        author:
+          typeof req.body?.author === "string" &&
+          req.body.author.trim()
+            ? req.body.author.trim()
+            : "Irmão Teófilo",
+
+        date:
+          typeof req.body?.date === "string"
+            ? req.body.date.trim()
+            : new Date().toLocaleDateString(
+                "pt-BR",
+                {
+                  day: "2-digit",
+                  month: "long",
+                  year: "numeric",
+                }
+              ),
+
+        imageUrl:
+          typeof req.body?.imageUrl === "string"
+            ? req.body.imageUrl.trim()
+            : "",
+
+        imageSuggestions:
+          typeof req.body?.imageSuggestions ===
+          "string"
+            ? req.body.imageSuggestions.trim()
+            : "",
+
+        metaDescription:
+          typeof req.body?.metaDescription ===
+          "string"
+            ? req.body.metaDescription.trim()
+            : summary.slice(0, 160),
+
+        primaryKeyword:
+          typeof req.body?.primaryKeyword ===
+          "string"
+            ? req.body.primaryKeyword.trim()
+            : "",
+
+        secondaryKeywords: Array.isArray(
+          req.body?.secondaryKeywords
+        )
+          ? req.body.secondaryKeywords
+              .filter(
+                (
+                  keyword: unknown
+                ): keyword is string =>
+                  typeof keyword === "string"
+              )
+              .map((keyword: string) =>
+                keyword.trim()
+              )
+              .filter(Boolean)
+              .slice(0, 20)
+          : [],
+
+        faq: Array.isArray(req.body?.faq)
+          ? req.body.faq
+              .filter(
+                (item: unknown) =>
+                  typeof item === "object" &&
+                  item !== null &&
+                  typeof (
+                    item as {
+                      question?: unknown;
+                    }
+                  ).question === "string" &&
+                  typeof (
+                    item as {
+                      answer?: unknown;
+                    }
+                  ).answer === "string"
+              )
+              .map(
+                (item: {
+                  question: string;
+                  answer: string;
+                }) => ({
+                  question:
+                    item.question.trim(),
+                  answer: item.answer.trim(),
+                })
+              )
+              .filter(
+                (
+                  item: {
+                    question: string;
+                    answer: string;
+                  }
+                ) =>
+                  item.question.length > 0 &&
+                  item.answer.length > 0
+              )
+              .slice(0, 20)
+          : [],
+
+        schemaMarkup:
+          typeof req.body?.schemaMarkup ===
+          "string"
+            ? req.body.schemaMarkup.trim()
+            : "",
+
+        seoScore:
+          typeof req.body?.seoScore ===
+            "object" &&
+          req.body.seoScore !== null
+            ? req.body.seoScore
+            : null,
+
+        status: "draft" as BlogPostStatus,
+        isPublished: false,
+
+        createdBy: res.locals.adminUid,
+        approvedBy: null,
+        rejectedBy: null,
+
+        rejectionReason: null,
+
+        createdAt: now,
+        updatedAt: now,
+
+        publishedAt: null,
+        approvedAt: null,
+        rejectedAt: null,
+      };
+
+      const articleRef = await db
+        .collection("blog_posts")
+        .add(articleData);
+
+      const createdArticleDoc =
+        await articleRef.get();
+
+      const createdArticle =
+        serializeBlogPost(
+          createdArticleDoc.id,
+          createdArticleDoc.data() || {}
+        );
+
+      await db
+        .collection("admin_logs")
+        .add({
+          type: "blog_draft_created",
+          adminUid: res.locals.adminUid,
+          articleId: articleRef.id,
+          articleTitle: title,
+          createdAt:
+            admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+      res.status(201).json({
+        success: true,
+        article: createdArticle,
+      });
+    } catch (error: any) {
+      console.error(
+        "Erro ao salvar rascunho do Blog:",
+        error
+      );
+
+      res.status(500).json({
+        error:
+          "Não foi possível salvar o artigo no Blog.",
+        requestId: res.locals.requestId,
+      });
+    }
+  
+
+
+
+
+
+
+
+  }
+);
+
+
+// Lista todos os artigos para o painel administrativo.
+app.get(
+  "/api/admin/blog",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      const requestedStatus =
+        typeof req.query.status === "string"
+          ? req.query.status.trim()
+          : "";
+
+      const validStatuses: BlogPostStatus[] = [
+        "draft",
+        "pending",
+        "published",
+        "rejected",
+        "archived",
+      ];
+
+      if (
+        requestedStatus &&
+        !validStatuses.includes(
+          requestedStatus as BlogPostStatus
+        )
+      ) {
+        res.status(400).json({
+          error: "Status de artigo inválido.",
+        });
+        return;
+      }
+
+      const db = getAdminDb();
+
+      let query:
+        | FirebaseFirestore.CollectionReference
+        | FirebaseFirestore.Query = db.collection(
+          "blog_posts"
+        );
+
+      if (requestedStatus) {
+        query = query.where(
+          "status",
+          "==",
+          requestedStatus
+        );
+      }
+
+      const articlesSnapshot = await query
+        .orderBy("createdAt", "desc")
+        .limit(200)
+        .get();
+
+      const articles = articlesSnapshot.docs.map(
+        (articleDoc) =>
+          serializeBlogPost(
+            articleDoc.id,
+            articleDoc.data()
+          )
+      );
+
+      res.json({
+        success: true,
+        articles,
+        total: articles.length,
+      });
+    } catch (error: any) {
+      console.error(
+        "Erro ao listar artigos do Blog:",
+        error
+      );
+
+      const isMissingIndex =
+        error?.code === 9 ||
+        error?.code === "failed-precondition";
+
+      res.status(500).json({
+        error: isMissingIndex
+          ? "O Firestore precisa de um índice para filtrar os artigos por status."
+          : "Não foi possível carregar os artigos do Blog.",
+        requestId: res.locals.requestId,
+      });
+    }
+  
+
+
+
+
+
+
+
+  
+  }
+);
+
+
+// Altera o status de um artigo pelo painel administrativo.
+app.patch(
+  "/api/admin/blog/:id/status",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      const articleId = String(
+        req.params.id || ""
+      ).trim();
+
+      if (!articleId) {
+        res.status(400).json({
+          error:
+            "O identificador do artigo não foi informado.",
+        });
+        return;
+      }
+
+      const requestedStatus =
+        typeof req.body?.status === "string"
+          ? req.body.status.trim()
+          : "";
+
+      const validStatuses: BlogPostStatus[] = [
+        "draft",
+        "pending",
+        "published",
+        "rejected",
+        "archived",
+      ];
+
+      if (
+        !validStatuses.includes(
+          requestedStatus as BlogPostStatus
+        )
+      ) {
+        res.status(400).json({
+          error: "Status de artigo inválido.",
+        });
+        return;
+      }
+
+      const status =
+        requestedStatus as BlogPostStatus;
+
+      const rejectionReason =
+        typeof req.body?.rejectionReason ===
+        "string"
+          ? req.body.rejectionReason
+              .replace(/\0/g, "")
+              .trim()
+              .slice(0, 1000)
+          : "";
+
+      if (
+        status === "rejected" &&
+        rejectionReason.length < 3
+      ) {
+        res.status(400).json({
+          error:
+            "Informe o motivo da rejeição do artigo.",
+        });
+        return;
+      }
+
+      const db = getAdminDb();
+
+      const articleRef = db
+        .collection("blog_posts")
+        .doc(articleId);
+
+      const articleDoc = await articleRef.get();
+
+      if (!articleDoc.exists) {
+        res.status(404).json({
+          error: "Artigo não encontrado.",
+        });
+        return;
+      }
+
+      const now =
+        admin.firestore.FieldValue.serverTimestamp();
+
+      const updates: Record<string, unknown> = {
+        status,
+        isPublished: status === "published",
+        updatedAt: now,
+      };
+
+      if (status === "published") {
+        updates.approvedBy =
+          res.locals.adminUid;
+        updates.approvedAt = now;
+
+        updates.publishedAt = now;
+
+        updates.rejectedBy = null;
+        updates.rejectedAt = null;
+        updates.rejectionReason = null;
+      }
+
+      if (status === "rejected") {
+        updates.rejectedBy =
+          res.locals.adminUid;
+        updates.rejectedAt = now;
+        updates.rejectionReason =
+          rejectionReason;
+
+        updates.approvedBy = null;
+        updates.approvedAt = null;
+        updates.publishedAt = null;
+      }
+
+      if (
+        status === "draft" ||
+        status === "pending"
+      ) {
+        updates.approvedBy = null;
+        updates.approvedAt = null;
+
+        updates.rejectedBy = null;
+        updates.rejectedAt = null;
+        updates.rejectionReason = null;
+
+        updates.publishedAt = null;
+      }
+
+      if (status === "archived") {
+        updates.publishedAt = null;
+      }
+
+      await articleRef.update(updates);
+
+      const updatedArticleDoc =
+        await articleRef.get();
+
+      const updatedArticle =
+        serializeBlogPost(
+          updatedArticleDoc.id,
+          updatedArticleDoc.data() || {}
+        );
+
+      await db
+        .collection("admin_logs")
+        .add({
+          type: "blog_status_changed",
+          adminUid: res.locals.adminUid,
+          articleId,
+          articleTitle:
+            typeof updatedArticle.title ===
+            "string"
+              ? updatedArticle.title
+              : "",
+          status,
+          rejectionReason:
+            status === "rejected"
+              ? rejectionReason
+              : null,
+          createdAt:
+            admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+      res.json({
+        success: true,
+        article: updatedArticle,
+      });
+    } catch (error: any) {
+      console.error(
+        "Erro ao alterar status do artigo:",
+        error
+      );
+
+      res.status(500).json({
+        error:
+          "Não foi possível alterar o status do artigo.",
+        requestId: res.locals.requestId,
+      });
+    }
+  
+
+
+
+
+
+
+
+  }
+);
+
+
+// Edita o conteúdo completo de um artigo existente.
+app.put(
+  "/api/admin/blog/:id",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      const articleId = String(
+        req.params.id || ""
+      ).trim();
+
+      if (!articleId) {
+        res.status(400).json({
+          error:
+            "O identificador do artigo não foi informado.",
+        });
+        return;
+      }
+
+      const title =
+        typeof req.body?.title === "string"
+          ? req.body.title
+              .replace(/\0/g, "")
+              .replace(/\s+/g, " ")
+              .trim()
+          : "";
+
+      const summary =
+        typeof req.body?.summary === "string"
+          ? req.body.summary
+              .replace(/\0/g, "")
+              .trim()
+          : "";
+
+      const content =
+        typeof req.body?.content === "string"
+          ? req.body.content
+              .replace(/\0/g, "")
+              .trim()
+          : "";
+
+      if (title.length < 3) {
+        res.status(400).json({
+          error:
+            "O título do artigo deve possuir pelo menos 3 caracteres.",
+        });
+        return;
+      }
+
+      if (title.length > 150) {
+        res.status(400).json({
+          error:
+            "O título do artigo deve possuir no máximo 150 caracteres.",
+        });
+        return;
+      }
+
+      if (summary.length < 10) {
+        res.status(400).json({
+          error:
+            "O resumo do artigo deve possuir pelo menos 10 caracteres.",
+        });
+        return;
+      }
+
+      if (summary.length > 500) {
+        res.status(400).json({
+          error:
+            "O resumo do artigo deve possuir no máximo 500 caracteres.",
+        });
+        return;
+      }
+
+      if (content.length < 50) {
+        res.status(400).json({
+          error:
+            "O conteúdo do artigo deve possuir pelo menos 50 caracteres.",
+        });
+        return;
+      }
+
+      const category = normalizeBlogCategory(
+        req.body?.category
+      );
+
+      const requestedSlug =
+        typeof req.body?.slug === "string"
+          ? req.body.slug.trim()
+          : "";
+
+      const slug = createBlogSlug(
+        requestedSlug || title
+      );
+
+      const db = getAdminDb();
+
+      const articleRef = db
+        .collection("blog_posts")
+        .doc(articleId);
+
+      const currentArticleDoc =
+        await articleRef.get();
+
+      if (!currentArticleDoc.exists) {
+        res.status(404).json({
+          error: "Artigo não encontrado.",
+        });
+        return;
+      }
+
+      const duplicatedSlugSnapshot = await db
+        .collection("blog_posts")
+        .where("slug", "==", slug)
+        .limit(2)
+        .get();
+
+      const duplicatedSlug =
+        duplicatedSlugSnapshot.docs.some(
+          (articleDoc) =>
+            articleDoc.id !== articleId
+        );
+
+      if (duplicatedSlug) {
+        res.status(409).json({
+          error:
+            "Já existe outro artigo com esse endereço de publicação.",
+        });
+        return;
+      }
+
+      const secondaryKeywords =
+        Array.isArray(
+          req.body?.secondaryKeywords
+        )
+          ? req.body.secondaryKeywords
+              .filter(
+                (
+                  keyword: unknown
+                ): keyword is string =>
+                  typeof keyword === "string"
+              )
+              .map((keyword: string) =>
+                keyword
+                  .replace(/\0/g, "")
+                  .trim()
+              )
+              .filter(Boolean)
+              .slice(0, 20)
+          : [];
+
+      const faq = Array.isArray(req.body?.faq)
+        ? req.body.faq
+            .filter(
+              (item: unknown) =>
+                typeof item === "object" &&
+                item !== null &&
+                typeof (
+                  item as {
+                    question?: unknown;
+                  }
+                ).question === "string" &&
+                typeof (
+                  item as {
+                    answer?: unknown;
+                  }
+                ).answer === "string"
+            )
+            .map(
+              (item: {
+                question: string;
+                answer: string;
+              }) => ({
+                question: item.question
+                  .replace(/\0/g, "")
+                  .trim(),
+
+                answer: item.answer
+                  .replace(/\0/g, "")
+                  .trim(),
+              })
+            )
+            .filter(
+              (item) =>
+                item.question.length > 0 &&
+                item.answer.length > 0
+            )
+            .slice(0, 20)
+        : [];
+
+      const updates = {
+        title,
+        slug,
+        category,
+        summary,
+        content,
+
+        readTime:
+          typeof req.body?.readTime === "string" &&
+          req.body.readTime.trim()
+            ? req.body.readTime
+                .replace(/\0/g, "")
+                .trim()
+            : "5 min de leitura",
+
+        author:
+          typeof req.body?.author === "string" &&
+          req.body.author.trim()
+            ? req.body.author
+                .replace(/\0/g, "")
+                .trim()
+            : "Irmão Teófilo",
+
+        date:
+          typeof req.body?.date === "string"
+            ? req.body.date
+                .replace(/\0/g, "")
+                .trim()
+            : "",
+
+        imageUrl:
+          typeof req.body?.imageUrl === "string"
+            ? req.body.imageUrl.trim()
+            : "",
+
+        imageSuggestions:
+          typeof req.body?.imageSuggestions ===
+          "string"
+            ? req.body.imageSuggestions
+                .replace(/\0/g, "")
+                .trim()
+            : "",
+
+        metaDescription:
+          typeof req.body?.metaDescription ===
+          "string"
+            ? req.body.metaDescription
+                .replace(/\0/g, "")
+                .trim()
+                .slice(0, 320)
+            : summary.slice(0, 160),
+
+        primaryKeyword:
+          typeof req.body?.primaryKeyword ===
+          "string"
+            ? req.body.primaryKeyword
+                .replace(/\0/g, "")
+                .trim()
+            : "",
+
+        secondaryKeywords,
+        faq,
+
+        schemaMarkup:
+          typeof req.body?.schemaMarkup ===
+          "string"
+            ? req.body.schemaMarkup.trim()
+            : "",
+
+        seoScore:
+          typeof req.body?.seoScore ===
+            "object" &&
+          req.body.seoScore !== null
+            ? req.body.seoScore
+            : null,
+
+        updatedBy: res.locals.adminUid,
+
+        updatedAt:
+          admin.firestore.FieldValue.serverTimestamp(),
+      };
+
+      await articleRef.update(updates);
+
+      const updatedArticleDoc =
+        await articleRef.get();
+
+      const updatedArticle =
+        serializeBlogPost(
+          updatedArticleDoc.id,
+          updatedArticleDoc.data() || {}
+        );
+
+      await db
+        .collection("admin_logs")
+        .add({
+          type: "blog_article_updated",
+          adminUid: res.locals.adminUid,
+          articleId,
+          articleTitle: title,
+          createdAt:
+            admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+      res.json({
+        success: true,
+        article: updatedArticle,
+      });
+    } catch (error: any) {
+      console.error(
+        "Erro ao editar artigo do Blog:",
+        error
+      );
+
+      res.status(500).json({
+        error:
+          "Não foi possível editar o artigo do Blog.",
+        requestId: res.locals.requestId,
+      });
+    }
+  }
+);
+
+
+// Lista somente os artigos publicados para o Blog público.
+
+
+
+
+
+
+
+
+app.get("/api/blog", async (req, res) => {
+  try {
+    const category =
+      typeof req.query.category === "string"
+        ? req.query.category.trim()
+        : "";
+
+    if (
+      category &&
+      !isBlogCategory(category)
+    ) {
+      res.status(400).json({
+        error: "Categoria de artigo inválida.",
+      });
       return;
     }
 
-    try {
-      const prompt = `Gere um artigo de formação católica extremamente completo, profundo, inspirador e altamente otimizado para SEO sobre o tema: "${topicToUse}", na categoria: "${categoryToUse}".
-O artigo deve obedecer estritamente à doutrina católica oficial (Magistério, Tradição e Escrituras).
+    const articlesSnapshot = await getAdminDb()
+      .collection("blog_posts")
+      .limit(500)
+      .get();
 
-Retorne em formato JSON contendo a estrutura de um post do blog com propriedades avançadas de SEO:
+    const articles = articlesSnapshot.docs
+      .map((articleDoc) => {
+        const articleData = articleDoc.data();
+
+        return {
+          articleData,
+          serializedArticle: serializeBlogPost(
+            articleDoc.id,
+            articleData
+          ),
+        };
+      })
+      .filter(({ articleData }) => {
+        const isPublished =
+          articleData.status === "published" &&
+          articleData.isPublished === true;
+
+        if (!isPublished) {
+          return false;
+        }
+
+        if (
+          category &&
+          articleData.category !== category
+        ) {
+          return false;
+        }
+
+        return true;
+      })
+      .sort((firstArticle, secondArticle) => {
+        const getPublishedTime = (
+          articleData: Record<string, any>
+        ): number => {
+          if (
+            typeof articleData.publishedAt?.toDate ===
+            "function"
+          ) {
+            return articleData.publishedAt
+              .toDate()
+              .getTime();
+          }
+
+          if (
+            typeof articleData.createdAt?.toDate ===
+            "function"
+          ) {
+            return articleData.createdAt
+              .toDate()
+              .getTime();
+          }
+
+          if (typeof articleData.date === "string") {
+            const parsedDate = new Date(
+              articleData.date
+            ).getTime();
+
+            return Number.isNaN(parsedDate)
+              ? 0
+              : parsedDate;
+          }
+
+          return 0;
+        };
+
+        return (
+          getPublishedTime(secondArticle.articleData) -
+          getPublishedTime(firstArticle.articleData)
+        );
+      })
+      .slice(0, 100)
+      .map(
+        ({ serializedArticle }) =>
+          serializedArticle
+      );
+
+    res.json({
+      success: true,
+      articles,
+      total: articles.length,
+    });
+  } catch (error) {
+    console.error(
+      "Erro ao carregar artigos públicos do Blog:",
+      error
+    );
+
+    res.status(500).json({
+      error:
+        "Não foi possível carregar os artigos do Blog.",
+      requestId: res.locals.requestId,
+    });
+  }
+});
+
+
+
+
+
+
+
+
+
+// Retorna um artigo público específico pelo slug.
+app.get("/api/blog/:slug", async (req, res) => {
+  try {
+    const rawSlug = String(
+      req.params.slug || ""
+    ).trim();
+
+    if (!rawSlug) {
+      res.status(400).json({
+        error:
+          "O endereço do artigo não foi informado.",
+      });
+      return;
+    }
+
+    const slug = createBlogSlug(rawSlug);
+
+    const articleSnapshot = await getAdminDb()
+      .collection("blog_posts")
+      .where("slug", "==", slug)
+      .where("status", "==", "published")
+      .where("isPublished", "==", true)
+      .limit(1)
+      .get();
+
+    if (articleSnapshot.empty) {
+      res.status(404).json({
+        error:
+          "Artigo não encontrado ou não publicado.",
+      });
+      return;
+    }
+
+    const articleDoc =
+      articleSnapshot.docs[0];
+
+    const article = serializeBlogPost(
+      articleDoc.id,
+      articleDoc.data()
+    );
+
+    res.json({
+      success: true,
+      article,
+    });
+  } catch (error: any) {
+    console.error(
+      "Erro ao carregar artigo público:",
+      error
+    );
+
+    const isMissingIndex =
+      error?.code === 9 ||
+      error?.code === "failed-precondition";
+
+    res.status(500).json({
+      error: isMissingIndex
+        ? "O Firestore precisa de um índice para localizar o artigo publicado."
+        : "Não foi possível carregar o artigo.",
+      requestId: res.locals.requestId,
+    });
+  }
+});
+
+
+
+
+
+
+
+
+// 5. Blog Inteligente - Gerador de Artigos Otimizados para SEO
+
+type GeneratedBlogArticle = {
+  id: string;
+  title: string;
+  category: BlogCategory;
+  summary: string;
+  content: string;
+  readTime: string;
+  author: string;
+  date: string;
+  imageUrl: string;
+  slug: string;
+  metaDescription: string;
+  primaryKeyword: string;
+  secondaryKeywords: string[];
+  faq: Array<{
+    question: string;
+    answer: string;
+  }>;
+  schemaMarkup: string;
+  imageSuggestions: string;
+  seoScore: {
+    readability: string;
+    seo: string;
+    notes: string[];
+  };
+};
+
+type AutomaticBlogTopic = {
+  topic: string;
+  category: BlogCategory;
+};
+
+const AUTOMATIC_BLOG_TOPICS: AutomaticBlogTopic[] = [
+  {
+    topic: "Como rezar o Santo Terço todos os dias",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "O que é o estado de graça na doutrina católica",
+    category: "Teologia",
+  },
+  {
+    topic: "Como fazer uma boa confissão segundo a Igreja Católica",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "O significado de cada parte da Santa Missa",
+    category: "Liturgia",
+  },
+  {
+    topic: "Como criar uma rotina diária de oração católica",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "Quem foi São Bento e qual o significado de sua medalha",
+    category: "Santos",
+  },
+  {
+    topic: "Como ler e estudar a Bíblia sendo católico",
+    category: "Teologia",
+  },
+  {
+    topic: "O que são os sete sacramentos da Igreja Católica",
+    category: "Teologia",
+  },
+  {
+    topic: "Como rezar a novena corretamente",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "O significado das cores litúrgicas da Igreja Católica",
+    category: "Liturgia",
+  },
+  {
+    topic: "A importância da adoração ao Santíssimo Sacramento",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "Quem foi Santa Teresinha do Menino Jesus",
+    category: "Santos",
+  },
+  {
+    topic: "Como vencer as distrações durante a oração",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "O que é a Liturgia das Horas e como começar",
+    category: "Liturgia",
+  },
+  {
+    topic: "O que a Igreja Católica ensina sobre os anjos da guarda",
+    category: "Teologia",
+  },
+  {
+    topic: "Como fazer a Lectio Divina passo a passo",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "A devoção ao Sagrado Coração de Jesus",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "Quem foi Santo Agostinho e quais são seus ensinamentos",
+    category: "Santos",
+  },
+  {
+    topic: "O que significa oferecer o sofrimento a Deus",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "Como se preparar para receber a Sagrada Comunhão",
+    category: "Liturgia",
+  },
+  {
+    topic: "O que é pecado mortal e pecado venial",
+    category: "Teologia",
+  },
+  {
+    topic: "Como rezar pelos falecidos segundo a tradição católica",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "Quem foi São José e por que ele é patrono da Igreja",
+    category: "Santos",
+  },
+  {
+    topic: "O que é o purgatório segundo a doutrina católica",
+    category: "Teologia",
+  },
+  {
+    topic: "Como santificar o trabalho e as tarefas diárias",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "O significado do Advento para os católicos",
+    category: "Liturgia",
+  },
+  {
+    topic: "O significado da Quaresma e como vivê-la bem",
+    category: "Liturgia",
+  },
+  {
+    topic: "Como desenvolver a virtude da humildade",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "O que é a comunhão dos santos",
+    category: "Teologia",
+  },
+  {
+    topic: "Como fortalecer a fé nos momentos difíceis",
+    category: "Espiritualidade",
+  },
+  {
+    topic: "Quem foi Padre Pio e quais são seus principais ensinamentos",
+    category: "Santos",
+  },
+];
+
+function getBrazilDateParts(date = new Date()): {
+  dateKey: string;
+  displayDate: string;
+  dayIndex: number;
+} {
+  const formatter = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+
+  const parts = formatter.formatToParts(date);
+
+  const year =
+    parts.find((part) => part.type === "year")?.value || "1970";
+
+  const month =
+    parts.find((part) => part.type === "month")?.value || "01";
+
+  const day =
+    parts.find((part) => part.type === "day")?.value || "01";
+
+  const dateKey = `${year}-${month}-${day}`;
+
+  const utcDay = Date.UTC(
+    Number(year),
+    Number(month) - 1,
+    Number(day)
+  );
+
+  const dayIndex = Math.floor(
+    utcDay / (24 * 60 * 60 * 1000)
+  );
+
+  return {
+    dateKey,
+    dayIndex,
+    displayDate: new Intl.DateTimeFormat("pt-BR", {
+      timeZone: "America/Sao_Paulo",
+      day: "2-digit",
+      month: "long",
+      year: "numeric",
+    }).format(date),
+  };
+}
+
+
+
+
+
+
+function normalizeAutomaticBlogTopic(value: unknown): string {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("pt-BR")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function calculateAutomaticTopicSimilarity(
+  firstValue: string,
+  secondValue: string
+): number {
+  const firstWords = new Set(
+    normalizeAutomaticBlogTopic(firstValue)
+      .split(" ")
+      .filter((word) => word.length >= 4)
+  );
+
+  const secondWords = new Set(
+    normalizeAutomaticBlogTopic(secondValue)
+      .split(" ")
+      .filter((word) => word.length >= 4)
+  );
+
+  if (firstWords.size === 0 || secondWords.size === 0) {
+    return 0;
+  }
+
+  let matchingWords = 0;
+
+  for (const word of firstWords) {
+    if (secondWords.has(word)) {
+      matchingWords += 1;
+    }
+  }
+
+  return matchingWords / Math.min(
+    firstWords.size,
+    secondWords.size
+  );
+}
+
+async function getAutomaticBlogTopic(): Promise<AutomaticBlogTopic> {
+  const articlesSnapshot = await getAdminDb()
+    .collection("blog_posts")
+    .limit(500)
+    .get();
+
+  const publishedArticles = articlesSnapshot.docs
+    .map((articleDoc) => articleDoc.data())
+    .filter(
+      (articleData) =>
+        articleData.status === "published" &&
+        articleData.isPublished === true
+    )
+    .map((articleData) => ({
+      title:
+        typeof articleData.title === "string"
+          ? articleData.title
+          : "",
+      slug:
+        typeof articleData.slug === "string"
+          ? articleData.slug
+          : "",
+      primaryKeyword:
+        typeof articleData.primaryKeyword === "string"
+          ? articleData.primaryKeyword
+          : "",
+      automationTopic:
+        typeof articleData.automationTopic === "string"
+          ? articleData.automationTopic
+          : "",
+      createdAt:
+        typeof articleData.createdAt?.toDate === "function"
+          ? articleData.createdAt.toDate().getTime()
+          : 0,
+    }));
+
+  const unusedTopics = AUTOMATIC_BLOG_TOPICS.filter(
+    (candidateTopic) => {
+      const normalizedCandidate =
+        normalizeAutomaticBlogTopic(candidateTopic.topic);
+
+      return !publishedArticles.some((article) => {
+        const articleText = [
+          article.title,
+          article.slug,
+          article.primaryKeyword,
+          article.automationTopic,
+        ].join(" ");
+
+        const normalizedArticle =
+          normalizeAutomaticBlogTopic(articleText);
+
+        if (
+          normalizedArticle.includes(normalizedCandidate) ||
+          normalizedCandidate.includes(normalizedArticle)
+        ) {
+          return true;
+        }
+
+        return (
+          calculateAutomaticTopicSimilarity(
+            candidateTopic.topic,
+            articleText
+          ) >= 0.7
+        );
+      });
+    }
+  );
+
+  if (unusedTopics.length > 0) {
+    return unusedTopics[
+      Math.floor(Math.random() * unusedTopics.length)
+    ];
+  }
+
+  const topicLastPublication = new Map<string, number>();
+
+  for (const article of publishedArticles) {
+    if (!article.automationTopic) {
+      continue;
+    }
+
+    const topicKey = normalizeAutomaticBlogTopic(
+      article.automationTopic
+    );
+
+    const previousPublication =
+      topicLastPublication.get(topicKey) || 0;
+
+    if (article.createdAt > previousPublication) {
+      topicLastPublication.set(
+        topicKey,
+        article.createdAt
+      );
+    }
+  }
+
+  return [...AUTOMATIC_BLOG_TOPICS].sort(
+    (firstTopic, secondTopic) => {
+      const firstPublication =
+        topicLastPublication.get(
+          normalizeAutomaticBlogTopic(firstTopic.topic)
+        ) || 0;
+
+      const secondPublication =
+        topicLastPublication.get(
+          normalizeAutomaticBlogTopic(secondTopic.topic)
+        ) || 0;
+
+      return firstPublication - secondPublication;
+    }
+  )[0];
+}
+
+
+
+
+
+
+
+
+
+function normalizeGeneratedBlogArticle(
+  data: any,
+  topic: string,
+  category: BlogCategory,
+  articleDate: string
+): GeneratedBlogArticle {
+  const isNonEmptyString = (
+    value: unknown
+  ): value is string =>
+    typeof value === "string" &&
+    value.trim().length > 0;
+
+  if (
+    !data ||
+    !isNonEmptyString(data.title) ||
+    !isNonEmptyString(data.summary) ||
+    !isNonEmptyString(data.content)
+  ) {
+    throw new Error(
+      "A inteligência artificial devolveu um artigo incompleto."
+    );
+  }
+
+  const title = data.title
+    .replace(/\0/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 150);
+
+  const summary = data.summary
+    .replace(/\0/g, "")
+    .trim()
+    .slice(0, 500);
+
+  const content = data.content
+    .replace(/\0/g, "")
+    .trim();
+
+  if (title.length < 3) {
+    throw new Error(
+      "O artigo gerado possui um título inválido."
+    );
+  }
+
+  if (summary.length < 10) {
+    throw new Error(
+      "O artigo gerado possui um resumo inválido."
+    );
+  }
+
+  if (content.length < 500) {
+    throw new Error(
+      "O artigo gerado possui conteúdo insuficiente."
+    );
+  }
+
+  const slug = createBlogSlug(
+    isNonEmptyString(data.slug)
+      ? data.slug
+      : title
+  );
+
+  const secondaryKeywords = Array.isArray(
+    data.secondaryKeywords
+  )
+    ? data.secondaryKeywords
+        .filter(
+          (keyword: unknown): keyword is string =>
+            isNonEmptyString(keyword)
+        )
+        .map((keyword: string) =>
+          keyword.replace(/\0/g, "").trim().slice(0, 100)
+        )
+        .slice(0, 10)
+    : [];
+
+  const faq = Array.isArray(data.faq)
+    ? data.faq
+        .filter(
+          (
+            item: unknown
+          ): item is {
+            question: string;
+            answer: string;
+          } =>
+            typeof item === "object" &&
+            item !== null &&
+            isNonEmptyString(
+              (item as { question?: unknown }).question
+            ) &&
+            isNonEmptyString(
+              (item as { answer?: unknown }).answer
+            )
+        )
+        .map((item) => ({
+          question: item.question
+            .replace(/\0/g, "")
+            .trim()
+            .slice(0, 300),
+          answer: item.answer
+            .replace(/\0/g, "")
+            .trim()
+            .slice(0, 1500),
+        }))
+        .slice(0, 10)
+    : [];
+
+  const seoNotes =
+    Array.isArray(data?.seoScore?.notes)
+      ? data.seoScore.notes
+          .filter(
+            (note: unknown): note is string =>
+              isNonEmptyString(note)
+          )
+          .map((note: string) =>
+            note.replace(/\0/g, "").trim().slice(0, 300)
+          )
+          .slice(0, 10)
+      : [];
+
+  const metaDescription =
+    isNonEmptyString(data.metaDescription)
+      ? data.metaDescription
+          .replace(/\0/g, "")
+          .trim()
+          .slice(0, 160)
+      : summary.slice(0, 160);
+
+  const primaryKeyword =
+    isNonEmptyString(data.primaryKeyword)
+      ? data.primaryKeyword
+          .replace(/\0/g, "")
+          .trim()
+          .slice(0, 100)
+      : topic.slice(0, 100);
+
+  const schemaMarkup =
+    isNonEmptyString(data.schemaMarkup)
+      ? data.schemaMarkup.trim()
+      : JSON.stringify({
+          "@context": "https://schema.org",
+          "@type": "BlogPosting",
+          headline: title,
+          description: metaDescription,
+          author: {
+            "@type": "Person",
+            name: "Irmão Teófilo",
+          },
+          datePublished: articleDate,
+          publisher: {
+            "@type": "Organization",
+            name: "Manual Católico — Irmão Teófilo",
+          },
+        });
+
+  return {
+    id: slug,
+    title,
+    category,
+    summary,
+    content,
+    readTime:
+      isNonEmptyString(data.readTime)
+        ? data.readTime.trim().slice(0, 50)
+        : "7 min de leitura",
+    author: "Irmão Teófilo",
+    date: articleDate,
+    
+
+    imageUrl:
+      isNonEmptyString(data.imageUrl)
+        ? data.imageUrl.trim().slice(0, 1000)
+        : "",
+
+
+
+ slug,
+    metaDescription,
+    primaryKeyword,
+    secondaryKeywords,
+    faq,
+    schemaMarkup,
+    imageSuggestions:
+      isNonEmptyString(data.imageSuggestions)
+        ? data.imageSuggestions
+            .replace(/\0/g, "")
+            .trim()
+            .slice(0, 1000)
+        : `Imagem católica relacionada ao tema ${topic}.`,
+    seoScore: {
+      readability:
+        isNonEmptyString(data?.seoScore?.readability)
+          ? data.seoScore.readability.trim()
+          : "Boa",
+      seo:
+        isNonEmptyString(data?.seoScore?.seo)
+          ? data.seoScore.seo.trim()
+          : "Boa",
+      notes: seoNotes,
+    },
+  };
+}
+
+async function generateOptimizedBlogArticle(
+  rawTopic: unknown,
+  rawCategory: unknown,
+  options?: {
+    bypassCache?: boolean;
+    articleDate?: string;
+  }
+): Promise<GeneratedBlogArticle> {
+  const topic =
+    typeof rawTopic === "string"
+      ? rawTopic
+          .replace(/\0/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+      : "";
+
+  if (topic.length < 2 || topic.length > 150) {
+    throw new Error(
+      "O tema do artigo deve possuir entre 2 e 150 caracteres."
+    );
+  }
+
+  const category = normalizeBlogCategory(rawCategory);
+
+  const articleDate =
+    options?.articleDate ||
+    getBrazilDateParts().displayDate;
+
+  const cacheKey = `article-${category
+    .toLocaleLowerCase("pt-BR")}-${topic
+    .toLocaleLowerCase("pt-BR")}`;
+
+  if (
+    options?.bypassCache !== true &&
+    apiCache.has(cacheKey)
+  ) {
+    return apiCache.get(cacheKey);
+  }
+
+  try {
+    const prompt = `Produza um artigo original de formação católica, em português do Brasil, sobre "${topic}", na categoria "${category}".
+
+Objetivo principal:
+Responder com profundidade a uma intenção real de pesquisa do Google e gerar tráfego orgânico útil e duradouro para o Manual Católico — Irmão Teófilo.
+
+Requisitos obrigatórios:
+- Fidelidade ao Magistério, à Sagrada Escritura e à Tradição da Igreja Católica.
+- Não inventar citações, documentos, santos, fatos históricos ou números do Catecismo.
+- Linguagem pastoral, clara, respeitosa e natural.
+- Conteúdo original, sem copiar outros sites.
+- Título claro e atraente, com a palavra-chave principal e no máximo 60 caracteres.
+- Meta description entre 120 e 160 caracteres.
+- Artigo com pelo menos 1.200 palavras.
+- Introdução que responda rapidamente à busca do leitor.
+- Títulos H2 e H3 em Markdown.
+- Parágrafos curtos.
+- Lista prática quando for apropriado.
+- Conclusão espiritual útil.
+- Entre 3 e 5 perguntas frequentes.
+- Palavra-chave principal e palavras-chave secundárias relacionadas.
+- Não mencionar inteligência artificial, Gemini ou processo automático no artigo.
+- Não usar informações temporais falsas.
+- Data do artigo: "${articleDate}".
+
+Retorne somente JSON válido com esta estrutura:
 {
-  "id": "slug-gerado-com-hifens",
-  "title": "Título atraente do artigo, focado em SEO (menor que 60 caracteres, contendo a palavra-chave principal)",
-  "category": "${categoryToUse}",
-  "summary": "Um resumo amigável e atraente do artigo, que servirá de Meta Description para os buscadores (aproximadamente 150 caracteres).",
-  "content": "Artigo completo formatado em Markdown com excelente legibilidade. Deve ter:\n- Introdução envolvente e tocante.\n- Seções divididas with títulos secundários H2 e H3 muito bem estruturados.\n- Parágrafos curtos (máximo 4 linhas por parágrafo para manter alta legibilidade no mobile).\n- Citações importantes da Bíblia ou de Santos em blocos de destaque (blockquote).\n- Conclusão com uma exortação espiritual tocante.",
-  "readTime": "5 min de leitura",
-  "author": "Irmão Teófilo (Consultor IA)",
-  "date": "${new Date().toLocaleDateString("pt-BR", { day: '2-digit', month: 'long', year: 'numeric' })}",
-  "imageUrl": "https://images.unsplash.com/photo-1438210125605-fa1577e50a94?auto=format&fit=crop&q=80&w=600",
-  "slug": "slug-gerado-com-hifens",
-  "metaDescription": "Meta descrição específica otimizada contendo a palavra-chave principal de forma natural.",
-  "primaryKeyword": "A palavra-chave principal do artigo",
-  "secondaryKeywords": ["palavra-chave secundária 1", "palavra-chave secundária 2"],
+  "id": "slug",
+  "title": "Título",
+  "category": "${category}",
+  "summary": "Resumo",
+  "content": "Conteúdo completo em Markdown",
+  "readTime": "7 min de leitura",
+    "author": "Irmão Teófilo",
+  "date": "${articleDate}",
+  "imageUrl": "",
+  "slug": "slug",
+  "metaDescription": "Descrição SEO",
+  "primaryKeyword": "palavra-chave principal",
+  "secondaryKeywords": ["palavra-chave 1", "palavra-chave 2"],
   "faq": [
-    { "question": "Pergunta freqüente 1 relacionada ao tema?", "answer": "Resposta teológica e pastoral direta e clara 1." },
-    { "question": "Pergunta freqüente 2 relacionada ao tema?", "answer": "Resposta teológica e pastoral direta e clara 2." }
+    {
+      "question": "Pergunta",
+      "answer": "Resposta"
+    }
   ],
-  "schemaMarkup": "Código JSON-LD pronto do Schema.org para um artigo católico para indexação instantânea.",
-  "imageSuggestions": "Recomendação visual (ex: Ícone bizantino de oração, pintura renascentista, imagem de terço de madeira).",
+  "schemaMarkup": "JSON-LD como texto",
+  "imageSuggestions": "Descrição da imagem recomendada",
   "seoScore": {
     "readability": "Excelente",
     "seo": "Excelente",
-    "notes": [
-      "Palavra-chave presente no título do artigo.",
-      "Citações bíblicas enriquecem a autoridade do conteúdo.",
-      "Parágrafos curtos e objetivos facilitam a leitura mobile."
-    ]
+    "notes": ["Observação"]
+  }
+}`;
+
+    const client = getGeminiClient();
+
+    const response = await callWithRetry(async () => {
+      return client.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          temperature: 0.55,
+        },
+      });
+    });
+
+    const parsedData = JSON.parse(
+      (response.text || "{}").trim()
+    );
+
+        const normalizedArticle =
+      normalizeGeneratedBlogArticle(
+        parsedData,
+        topic,
+        category,
+        articleDate
+      );
+
+    normalizedArticle.imageUrl =
+      await generateAndStoreBlogCover(
+        normalizedArticle
+      );
+
+    apiCache.set(cacheKey, normalizedArticle);
+
+    return normalizedArticle;
+  } catch (error) {
+    console.error(
+      "Erro ao gerar artigo com Gemini; usando fallback:",
+      error
+    );
+
+    const fallbackArticle = getFallbackArticle(
+      topic,
+      category
+    );
+
+        const normalizedFallback =
+      normalizeGeneratedBlogArticle(
+        fallbackArticle,
+        topic,
+        category,
+        articleDate
+      );
+
+    normalizedFallback.imageUrl =
+      await generateAndStoreBlogCover(
+        normalizedFallback
+      );
+
+    apiCache.set(cacheKey, normalizedFallback);
+
+    return normalizedFallback;
   }
 }
-Certifique-se de que o JSON seja estritamente válido e retorne apenas o JSON, sem formatação markdown externa de blocos de código.`;
 
-      const client = getGeminiClient();
-      const response = await callWithRetry(async () => {
-        return await client.models.generateContent({
-          model: "gemini-3.5-flash",
-          contents: prompt,
-          config: {
-            responseMimeType: "application/json",
-            temperature: 0.6,
-          }
-        });
+// Geração manual usada pelo Painel Administrativo.
+app.post("/api/generate-article", async (req, res) => {
+  try {
+    const article = await generateOptimizedBlogArticle(
+      req.body?.topic,
+      req.body?.category
+    );
+
+    res.json(article);
+  } catch (error) {
+    res.status(400).json({
+      error:
+        error instanceof Error
+          ? error.message
+          : "Não foi possível gerar o artigo.",
+      requestId: res.locals.requestId,
+    });
+  }
+});
+
+// Gera e publica automaticamente somente um artigo por dia.
+app.get("/api/cron/blog-daily", async (req, res) => {
+  const configuredCronSecret =
+    process.env.CRON_SECRET?.trim();
+
+  if (!configuredCronSecret) {
+    console.error(
+      "CRON_SECRET não configurado nas variáveis de ambiente."
+    );
+
+    res.status(503).json({
+      success: false,
+      error:
+        "A automação diária do Blog ainda não está configurada.",
+      requestId: res.locals.requestId,
+    });
+    return;
+  }
+
+  const authorization =
+    typeof req.headers.authorization === "string"
+      ? req.headers.authorization.trim()
+      : "";
+
+  const expectedAuthorization =
+    `Bearer ${configuredCronSecret}`;
+
+  const receivedBuffer = Buffer.from(authorization);
+  const expectedBuffer = Buffer.from(expectedAuthorization);
+
+  const authorizationIsValid =
+    receivedBuffer.length === expectedBuffer.length &&
+    crypto.timingSafeEqual(
+      receivedBuffer,
+      expectedBuffer
+    );
+
+  if (!authorizationIsValid) {
+    res.status(401).json({
+      success: false,
+      error: "Acesso não autorizado.",
+      requestId: res.locals.requestId,
+    });
+    return;
+  }
+
+ const {
+  dateKey,
+  displayDate,
+} = getBrazilDateParts();
+
+  const automaticDocumentId = `automatic-${dateKey}`;
+  const db = getAdminDb();
+
+  const articleRef = db
+    .collection("blog_posts")
+    .doc(automaticDocumentId);
+
+  const automationLogRef = db
+    .collection("blog_automation_logs")
+    .doc(dateKey);
+
+  try {
+    const existingArticle = await articleRef.get();
+
+    if (existingArticle.exists) {
+      res.status(200).json({
+        success: true,
+        skipped: true,
+        reason: "article_already_published_today",
+        dateKey,
+        article: serializeBlogPost(
+          existingArticle.id,
+          existingArticle.data() || {}
+        ),
       });
-
-      const contentText = response.text || "{}";
-      const data = JSON.parse(contentText.trim());
-      apiCache.set(cacheKey, data);
-      res.json(data);
-    } catch (error: any) {
-      console.error("Erro ao gerar artigo inteligente (ativando fallback):", error);
-      // Gracefully switch to beautiful, rich offline fallback article
-      const fallbackData = getFallbackArticle(topicToUse, categoryToUse);
-      res.json(fallbackData);
+      return;
     }
-  });
 
+    const selectedTopic =
+  await getAutomaticBlogTopic();
+
+    const generatedArticle =
+      await generateOptimizedBlogArticle(
+        selectedTopic.topic,
+        selectedTopic.category,
+        {
+          bypassCache: true,
+          articleDate: displayDate,
+        }
+      );
+
+    const duplicatedSlugSnapshot = await db
+      .collection("blog_posts")
+      .where("slug", "==", generatedArticle.slug)
+      .limit(1)
+      .get();
+
+    const finalSlug = duplicatedSlugSnapshot.empty
+      ? generatedArticle.slug
+      : `${generatedArticle.slug}-${dateKey}`;
+
+    const now =
+      admin.firestore.FieldValue.serverTimestamp();
+
+    
+
+
+
+
+const publishedArticleData = {
+  title: generatedArticle.title,
+  slug: finalSlug,
+  category: generatedArticle.category,
+  summary: generatedArticle.summary,
+  content: generatedArticle.content,
+  readTime: generatedArticle.readTime,
+  author: generatedArticle.author,
+  date: generatedArticle.date,
+  imageUrl: generatedArticle.imageUrl,
+  imageSuggestions:
+    generatedArticle.imageSuggestions,
+  metaDescription:
+    generatedArticle.metaDescription,
+  primaryKeyword:
+    generatedArticle.primaryKeyword,
+  secondaryKeywords:
+    generatedArticle.secondaryKeywords,
+  faq: generatedArticle.faq,
+  schemaMarkup:
+    generatedArticle.schemaMarkup,
+  seoScore: generatedArticle.seoScore,
+
+  status: "published" as BlogPostStatus,
+  isPublished: true,
+
+  source: "automatic_daily_blog",
+  automationDate: dateKey,
+  automationTopic: selectedTopic.topic,
+  automationTopicKey:
+    normalizeAutomaticBlogTopic(
+      selectedTopic.topic
+    ),
+  automationCategory:
+    selectedTopic.category,
+
+  createdBy: "system",
+  approvedBy: "system",
+  rejectedBy: null,
+  rejectionReason: null,
+
+  createdAt: now,
+  updatedAt: now,
+  publishedAt: now,
+  approvedAt: now,
+  rejectedAt: null,
+};
+
+
+
+
+
+
+    await db.runTransaction(async (transaction) => {
+      const articleInsideTransaction =
+        await transaction.get(articleRef);
+
+      if (articleInsideTransaction.exists) {
+        return;
+      }
+
+      transaction.create(
+        articleRef,
+        publishedArticleData
+      );
+
+      transaction.set(automationLogRef, {
+        success: true,
+        status: "published",
+        dateKey,
+        articleId: automaticDocumentId,
+        articleSlug: finalSlug,
+        articleTitle: generatedArticle.title,
+        topic: selectedTopic.topic,
+        category: selectedTopic.category,
+        createdAt: now,
+      });
+    });
+
+    const publishedArticleDoc =
+      await articleRef.get();
+
+    res.status(201).json({
+      success: true,
+      skipped: false,
+      dateKey,
+      article: serializeBlogPost(
+        publishedArticleDoc.id,
+        publishedArticleDoc.data() || {}
+      ),
+    });
+  } catch (error) {
+    console.error(
+      "Erro na publicação automática diária do Blog:",
+      error
+    );
+
+    try {
+      await automationLogRef.set(
+        {
+          success: false,
+          status: "failed",
+          dateKey,
+          error:
+            error instanceof Error
+              ? error.message
+              : String(error),
+          updatedAt:
+            admin.firestore.FieldValue.serverTimestamp(),
+        },
+        {
+          merge: true,
+        }
+      );
+    } catch (logError) {
+      console.error(
+        "Erro ao salvar log da automação do Blog:",
+        logError
+      );
+    }
+
+    res.status(500).json({
+      success: false,
+      error:
+        "Não foi possível gerar e publicar o artigo diário.",
+      requestId: res.locals.requestId,
+    });
+  }
+});
+
+
+
+
+
+
+
+
+  
 
   // Vite setup for development and production static serving
   if (process.env.NODE_ENV !== "production") {

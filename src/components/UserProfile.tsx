@@ -86,7 +86,7 @@ export default function UserProfile({
         );
       }
 
-      const token = await currentUser.getIdToken();
+      const token = await currentUser.getIdToken(true);
 
       const response = await fetch("/api/payments/create-preference", {
         method: "POST",
@@ -150,17 +150,22 @@ export default function UserProfile({
         id="profile-identity-card"
       >
         <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-full bg-[#EAE5D8] dark:bg-stone-800 flex items-center justify-center border-2 border-nature-primary text-nature-primary relative shadow-xs">
-            <User className="w-8 h-8" />
-            {isPremium && (
-              <span
-                className="absolute -top-1 -right-1 bg-amber-500 text-white rounded-full p-1 border border-white text-[8px] font-bold uppercase tracking-wider"
-                title="Benfeitor Consagrado"
-              >
-                †
-              </span>
-            )}
-          </div>
+          <div className="relative">
+  <img
+    src={userProfile?.photoURL || "/images/pombabrancaperfil.png"}
+    alt="Foto do usuário"
+    className="w-16 h-16 rounded-full object-cover border-2 border-nature-primary shadow-xs"
+  />
+
+  {isPremium && (
+    <span
+      className="absolute -top-1 -right-1 bg-amber-500 text-white rounded-full p-1 border border-white text-[8px] font-bold uppercase tracking-wider"
+      title="Benfeitor Consagrado"
+    >
+      †
+    </span>
+  )}
+</div>
 
           <div>
             <div className="flex items-center gap-2">
