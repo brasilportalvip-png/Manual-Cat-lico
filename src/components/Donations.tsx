@@ -1,5 +1,15 @@
 import React, { useState } from "react";
-import { Heart, Gift, ShieldAlert, Sparkles, Check, DollarSign } from "lucide-react";
+import {
+  Heart,
+  Gift,
+  ShieldAlert,
+  Sparkles,
+  Check,
+  DollarSign,
+} from "lucide-react";
+import { Browser } from "@capacitor/browser";
+
+const API_URL = "https://manual-cat-lico.vercel.app";
 
 interface DonationsProps {
   onDonate: (amount: number) => void;
@@ -13,7 +23,14 @@ export default function Donations({ onDonate, isDarkMode }: DonationsProps) {
 
   const PRESETS = ["15.00", "30.00", "50.00", "100.00"];
 
-  const handleSubmitDonation = async (
+  
+
+
+
+
+
+
+const handleSubmitDonation = async (
   e: React.FormEvent
 ) => {
   e.preventDefault();
@@ -36,7 +53,7 @@ export default function Donations({ onDonate, isDarkMode }: DonationsProps) {
 
   try {
     const response = await fetch(
-      "/api/donations/create-preference",
+      `${API_URL}/api/donations/create-preference`,
       {
         method: "POST",
         headers: {
@@ -48,18 +65,24 @@ export default function Donations({ onDonate, isDarkMode }: DonationsProps) {
       }
     );
 
-    const data = await response.json();
+    let data: any = null;
+
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
 
     if (!response.ok) {
       throw new Error(
-        data.error ||
+        data?.error ||
           "Não foi possível iniciar a doação."
       );
     }
 
     if (
-      typeof data.checkoutUrl !== "string" ||
-      !data.checkoutUrl
+      typeof data?.checkoutUrl !== "string" ||
+      !data.checkoutUrl.trim()
     ) {
       throw new Error(
         "O Mercado Pago não retornou o endereço do pagamento."
@@ -68,28 +91,53 @@ export default function Donations({ onDonate, isDarkMode }: DonationsProps) {
 
     onDonate(finalAmt);
 
-    window.location.href = data.checkoutUrl;
-  } catch (error: any) {
+    await Browser.open({
+      url: data.checkoutUrl.trim(),
+      presentationStyle: "fullscreen",
+    });
+
+    setDonateStatus("idle");
+  } catch (error: unknown) {
     console.error(
       "Erro ao abrir doação:",
       error
     );
 
+   
+
+
+
+
+
+
     alert(
-      error?.message ||
-        "Não foi possível abrir o Mercado Pago."
+      error instanceof Error
+        ? error.message
+        : "Não foi possível abrir o Mercado Pago."
     );
 
     setDonateStatus("idle");
   }
 };
 
-  return (
-    <div className="max-w-3xl mx-auto space-y-8 animate-fade-in" id="donations-view">
-      
-      {/* Intro explanation banner */}
+return (
+  <div className="max-w-3xl mx-auto space-y-8 animate-fade-in" id="donations-view">
+
+    {/* Intro explanation banner */}
 <section className="relative overflow-hidden rounded-3xl border border-amber-500/40 bg-white px-5 py-7 text-center shadow-[0_0_30px_rgba(245,158,11,0.16)] dark:bg-stone-900 sm:px-8 sm:py-9 md:px-10">
-  {/* Decoração suave */}
+ 
+
+
+
+
+
+
+
+
+
+
+
+{/* Decoração suave */}
   <div className="pointer-events-none absolute -left-16 -top-16 h-40 w-40 rounded-full bg-amber-300/15 blur-3xl" />
   <div className="pointer-events-none absolute -bottom-16 -right-16 h-40 w-40 rounded-full bg-amber-500/10 blur-3xl" />
 

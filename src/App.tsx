@@ -19,6 +19,7 @@ import {
    Home,
   User,
   Gift,
+  LifeBuoy,
   Menu,
   X
 } from "lucide-react";
@@ -35,7 +36,34 @@ import { auth } from "./firebase";
 import AuthModal from "./components/AuthModal";
 
 
+
+
+
+
+const API_URL = "https://manual-cat-lico.vercel.app";
+
+const BLOG_ROUTE_PREFIX = "/artigos/";
+
+function getBlogSlugFromPath(): string {
+  const pathname = window.location.pathname;
+
+  if (!pathname.startsWith(BLOG_ROUTE_PREFIX)) {
+    return "";
+  }
+
+  return decodeURIComponent(
+    pathname.slice(BLOG_ROUTE_PREFIX.length)
+  ).trim();
+}
+
 export default function App() {
+
+
+
+
+
+
+
   const [activeTab, setActiveTab] = useState<string>("home");
 const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
@@ -44,6 +72,7 @@ const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 const [userProfile, setUserProfile] = useState<any>(null);
 const [authChecked, setAuthChecked] = useState(false);
 const [showAuthModal, setShowAuthModal] = useState(false);
+const [showSupportModal, setShowSupportModal] = useState(false);
 
 useEffect(() => {
   const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -70,12 +99,12 @@ if (!userCanEnter) {
     try {
       const idToken = await user.getIdToken();
 
-      const response = await fetch("/api/users/me", {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
-      });
+      const response = await fetch(`${API_URL}/api/users/me`, {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${idToken}`,
+  },
+});
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -120,12 +149,12 @@ useEffect(() => {
       try {
         const idToken = await firebaseUser.getIdToken(true);
 
-        const response = await fetch("/api/users/me", {
-          method: "GET",
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-          },
-        });
+        const response = await fetch(`${API_URL}/api/users/me`, {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${idToken}`,
+  },
+});
 
         if (response.ok) {
           const data = await response.json();
@@ -158,6 +187,97 @@ useEffect(() => {
     cancelled = true;
   };
 }, [firebaseUser]);
+
+
+
+
+
+
+
+
+
+useEffect(() => {
+  const refreshUserProfile = async () => {
+    const currentUser = auth.currentUser;
+
+    if (!currentUser || !currentUser.emailVerified) {
+      return;
+    }
+
+    try {
+      const idToken = await currentUser.getIdToken(true);
+
+      const response = await fetch(
+        `${API_URL}/api/users/me`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+          },
+          cache: "no-store",
+        }
+      );
+
+      let data: any = null;
+
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          data?.error ||
+            "Não foi possível atualizar os créditos."
+        );
+      }
+
+      if (data?.user) {
+        setUserProfile(data.user);
+      }
+    } catch (error) {
+      console.error(
+        "Erro ao atualizar créditos do usuário:",
+        error
+      );
+    }
+  };
+
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === "visible") {
+      void refreshUserProfile();
+    }
+  };
+
+  const handleWindowFocus = () => {
+    void refreshUserProfile();
+  };
+
+  window.addEventListener("focus", handleWindowFocus);
+
+  document.addEventListener(
+    "visibilitychange",
+    handleVisibilityChange
+  );
+
+  void refreshUserProfile();
+
+  return () => {
+    window.removeEventListener(
+      "focus",
+      handleWindowFocus
+    );
+
+    document.removeEventListener(
+      "visibilitychange",
+      handleVisibilityChange
+    );
+  };
+}, [firebaseUser]);
+
+
+
 
 
 
@@ -314,9 +434,9 @@ const loadPublishedBlogPosts = async (): Promise<void> => {
   setPublishedBlogPostsError(null);
 
   try {
-    const response = await fetch("/api/blog", {
-      method: "GET",
-    });
+    const response = await fetch(`${API_URL}/api/blog`, {
+  method: "GET",
+});
 
     let data: any = null;
 
@@ -379,11 +499,11 @@ const loadPublishedBlogPostBySlug = async (
 
   try {
     const response = await fetch(
-      `/api/blog/${encodeURIComponent(normalizedSlug)}`,
-      {
-        method: "GET",
-      }
-    );
+  `${API_URL}/api/blog/${encodeURIComponent(normalizedSlug)}`,
+  {
+    method: "GET",
+  }
+);
 
     let data: any = null;
 
@@ -436,8 +556,55 @@ const loadPublishedBlogPostBySlug = async (
   }
 };
 
+
+
+
+
+
+
+
 useEffect(() => {
   void loadPublishedBlogPosts();
+}, []);
+
+
+
+
+
+
+
+
+useEffect(() => {
+  const articleSlug = getBlogSlugFromPath();
+
+  if (!articleSlug) {
+    return;
+  }
+
+  setActiveTab("blog");
+  void loadPublishedBlogPostBySlug(articleSlug);
+}, []);
+
+useEffect(() => {
+  const handlePopState = () => {
+    const articleSlug = getBlogSlugFromPath();
+
+    setActiveTab("blog");
+    setSelectedBlogPostError(null);
+
+    if (articleSlug) {
+      void loadPublishedBlogPostBySlug(articleSlug);
+      return;
+    }
+
+    setSelectedBlogPost(null);
+  };
+
+  window.addEventListener("popstate", handlePopState);
+
+  return () => {
+    window.removeEventListener("popstate", handlePopState);
+  };
 }, []);
 
 
@@ -508,7 +675,7 @@ useEffect(() => {
   setSantoError(null);
 
   try {
-    const response = await fetch("/api/santo-do-dia", {
+    const response = await fetch(`${API_URL}/api/santo-do-dia`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -581,7 +748,7 @@ setSantoError(null);
   setLiturgiaError(null);
 
   try {
-    const res = await fetch("/api/liturgia", {
+    const res = await fetch(`${API_URL}/api/liturgia`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -658,7 +825,7 @@ const fetchStudyGuide = async (topicStr: string) => {
   setStudyError(null);
 
   try {
-    const res = await fetch("/api/estudo-sugestao", {
+    const res = await fetch(`${API_URL}/api/estudo-sugestao`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -840,12 +1007,113 @@ const filteredBlogPosts = blogPosts.filter((post) => {
 
 
 
-  return (
-    <div className={`min-h-screen flex ${isDarkMode ? "bg-stone-950 text-stone-200" : "bg-nature-bg text-nature-text"}`} id="app-container">
-     {authChecked && showAuthModal && (
-  <AuthModal onClose={() => setShowAuthModal(false)} />
-)} 
-      {/* Sidebar Navigation */}
+  
+return (
+  <div
+    className={`min-h-screen flex ${
+      isDarkMode
+        ? "bg-stone-950 text-stone-200"
+        : "bg-nature-bg text-nature-text"
+    }`}
+    id="app-container"
+  >
+    {authChecked && showAuthModal && (
+      <AuthModal onClose={() => setShowAuthModal(false)} />
+    )}
+
+    {showSupportModal && (
+      <div
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
+        onClick={() => setShowSupportModal(false)}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="support-modal-title"
+          className={`relative w-full max-w-sm rounded-2xl border p-6 shadow-2xl ${
+            isDarkMode
+              ? "border-stone-700 bg-stone-900 text-white"
+              : "border-stone-200 bg-white text-stone-900"
+          }`}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => setShowSupportModal(false)}
+            className={`absolute right-4 top-4 rounded-full p-2 transition ${
+              isDarkMode
+                ? "text-stone-400 hover:bg-stone-800 hover:text-white"
+                : "text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+            }`}
+            aria-label="Fechar suporte"
+          >
+            <X className="h-5 w-5" />
+          </button>
+
+          <div className="mb-6 text-center">
+            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-amber-100">
+              <LifeBuoy className="h-7 w-7 text-amber-700" />
+            </div>
+
+            <h2
+              id="support-modal-title"
+              className="text-xl font-bold"
+            >
+              Suporte
+            </h2>
+
+            <p
+              className={`mt-2 text-sm ${
+                isDarkMode ? "text-stone-400" : "text-stone-600"
+              }`}
+            >
+              Escolha por onde deseja falar conosco.
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            <a
+              href="https://chat.whatsapp.com/JqXdWPrCVxz1NC9dXyMdso"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setShowSupportModal(false)}
+              className="flex w-full items-center justify-center rounded-xl bg-green-600 px-4 py-3 font-semibold text-white transition hover:bg-green-700"
+            >
+              Abrir WhatsApp
+            </a>
+
+            <a
+              href="https://t.me/+EOUhr0Xa2_00NDQ5"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setShowSupportModal(false)}
+              className="flex w-full items-center justify-center rounded-xl bg-sky-600 px-4 py-3 font-semibold text-white transition hover:bg-sky-700"
+            >
+              Abrir Telegram
+            </a>
+
+            <button
+              type="button"
+              onClick={() => setShowSupportModal(false)}
+              className={`w-full rounded-xl border px-4 py-3 font-medium transition ${
+                isDarkMode
+                  ? "border-stone-700 text-stone-300 hover:bg-stone-800"
+                  : "border-stone-300 text-stone-700 hover:bg-stone-100"
+              }`}
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+
+    {/* Sidebar Navigation */}
+
+
+
+
+
       <aside className={`w-80 border-r flex flex-col justify-between shrink-0 hidden md:flex ${isDarkMode ? "bg-stone-900 border-stone-800" : "bg-nature-sidebar border-nature-border"}`} id="app-sidebar">
         <div className="p-6">
           
@@ -899,7 +1167,20 @@ const filteredBlogPosts = blogPosts.filter((post) => {
             </div>
             
             <button 
-              onClick={() => { setActiveTab("home"); setSelectedPrayer(null); setSelectedBlogPost(null); }}
+              
+
+onClick={() => {
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("home");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+}}
+
+
+
+
+
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
                 activeTab === "home" 
                   ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
@@ -912,7 +1193,18 @@ const filteredBlogPosts = blogPosts.filter((post) => {
             </button>
 
             <button 
-              onClick={() => { setActiveTab("chat"); setSelectedPrayer(null); setSelectedBlogPost(null); }}
+              
+
+onClick={() => {
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("chat");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+}}
+
+
+
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
                 activeTab === "chat" 
                   ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
@@ -924,21 +1216,38 @@ const filteredBlogPosts = blogPosts.filter((post) => {
               Diálogo Espiritual
             </button>
 
-            <button 
-              onClick={() => { setActiveTab("liturgia"); setSelectedPrayer(null); setSelectedBlogPost(null); }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-                activeTab === "liturgia" 
-                  ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
-                  : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
-              }`}
-              id="nav-liturgia-btn"
-            >
-              <Calendar className="w-4 h-4 shrink-0 text-nature-primary" />
-              Liturgia Diária
-            </button>
+           
+<button
+  onClick={() => {
+    window.history.pushState({}, "", "/");
+
+    setActiveTab("liturgia");
+    setSelectedPrayer(null);
+    setSelectedBlogPost(null);
+  }}
+  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
+    activeTab === "liturgia"
+      ? isDarkMode
+        ? "bg-stone-800 text-white shadow-xs border border-stone-700"
+        : "bg-white text-nature-primary shadow-xs border border-nature-border"
+      : isDarkMode
+        ? "text-stone-400 hover:bg-stone-800/50"
+        : "text-nature-secondary hover:bg-[#EAE5D8]"
+  }`}
+  id="nav-liturgia-btn"
+>
+  <Calendar className="w-4 h-4 shrink-0 text-nature-primary" />
+  Liturgia Diária
+</button>
 
             <button 
-              onClick={() => { setActiveTab("santo"); setSelectedPrayer(null); setSelectedBlogPost(null); }}
+              onClick={() => {
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("santo");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+}}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
                 activeTab === "santo" 
                   ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
@@ -951,7 +1260,13 @@ const filteredBlogPosts = blogPosts.filter((post) => {
             </button>
 
             <button 
-              onClick={() => { setActiveTab("estudos"); setSelectedPrayer(null); setSelectedBlogPost(null); }}
+              onClick={() => {
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("estudos");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+}}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
                 activeTab === "estudos" 
                   ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
@@ -964,7 +1279,12 @@ const filteredBlogPosts = blogPosts.filter((post) => {
             </button>
 
             <button 
-              onClick={() => { setActiveTab("oracoes"); setSelectedBlogPost(null); }}
+onClick={() => {
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("oracoes");
+  setSelectedBlogPost(null);
+}}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
                 activeTab === "oracoes" 
                   ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
@@ -977,7 +1297,18 @@ const filteredBlogPosts = blogPosts.filter((post) => {
             </button>
 
             <button 
-              onClick={() => { setActiveTab("blog"); setSelectedPrayer(null); }}
+              
+
+
+onClick={() => {
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("blog");
+  setSelectedPrayer(null);
+}}
+
+
+
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
                 activeTab === "blog" 
                   ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
@@ -989,8 +1320,52 @@ const filteredBlogPosts = blogPosts.filter((post) => {
               Artigos & Formação
             </button>
 
+
+
+
+
+
+
+
+<button
+  type="button"
+  onClick={() => setShowSupportModal(true)}
+  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
+    isDarkMode
+      ? "text-stone-400 hover:bg-stone-800/50"
+      : "text-nature-secondary hover:bg-[#EAE5D8]"
+  }`}
+  id="nav-support-btn"
+>
+  <LifeBuoy className="w-4 h-4 shrink-0 text-nature-primary" />
+  Suporte
+</button>
+
+
+
+
+
+
+
+
+
+
+
+
+
             <button 
-              onClick={() => { setActiveTab("donations"); setSelectedPrayer(null); setSelectedBlogPost(null); }}
+
+
+onClick={() => {
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("donations");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+}}
+
+
+
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
                 activeTab === "donations" 
                   ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
@@ -1003,8 +1378,21 @@ const filteredBlogPosts = blogPosts.filter((post) => {
             </button>
 
             <button 
-              onClick={() => { setActiveTab("profile"); setSelectedPrayer(null); setSelectedBlogPost(null); }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
+
+
+onClick={() => {
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("profile");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+}}
+
+
+
+
+
+               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
                 activeTab === "profile" 
                   ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
                   : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
@@ -1020,10 +1408,12 @@ const filteredBlogPosts = blogPosts.filter((post) => {
 {userProfile?.role === "admin" && (
   <button
     onClick={() => {
-      setActiveTab("admin");
-      setSelectedPrayer(null);
-      setSelectedBlogPost(null);
-    }}
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("admin");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+}}
     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
       activeTab === "admin"
         ? isDarkMode
@@ -1196,11 +1586,13 @@ const filteredBlogPosts = blogPosts.filter((post) => {
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab("home");
-                    setSelectedPrayer(null);
-                    setSelectedBlogPost(null);
-                    setIsMobileMenuOpen(false);
-                  }}
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("home");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+  setIsMobileMenuOpen(false);
+}}
                   className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <Home className="h-5 w-5" />
@@ -1210,11 +1602,13 @@ const filteredBlogPosts = blogPosts.filter((post) => {
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab("chat");
-                    setSelectedPrayer(null);
-                    setSelectedBlogPost(null);
-                    setIsMobileMenuOpen(false);
-                  }}
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("chat");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+  setIsMobileMenuOpen(false);
+}}
                   className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <MessageSquare className="h-5 w-5" />
@@ -1224,11 +1618,13 @@ const filteredBlogPosts = blogPosts.filter((post) => {
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab("liturgia");
-                    setSelectedPrayer(null);
-                    setSelectedBlogPost(null);
-                    setIsMobileMenuOpen(false);
-                  }}
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("liturgia");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+  setIsMobileMenuOpen(false);
+}}
                   className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <Calendar className="h-5 w-5" />
@@ -1238,11 +1634,13 @@ const filteredBlogPosts = blogPosts.filter((post) => {
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab("santo");
-                    setSelectedPrayer(null);
-                    setSelectedBlogPost(null);
-                    setIsMobileMenuOpen(false);
-                  }}
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("santo");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+  setIsMobileMenuOpen(false);
+}}
                   className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <Sparkles className="h-5 w-5" />
@@ -1252,11 +1650,13 @@ const filteredBlogPosts = blogPosts.filter((post) => {
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab("estudos");
-                    setSelectedPrayer(null);
-                    setSelectedBlogPost(null);
-                    setIsMobileMenuOpen(false);
-                  }}
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("estudos");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+  setIsMobileMenuOpen(false);
+}}
                   className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <BookOpen className="h-5 w-5" />
@@ -1266,10 +1666,12 @@ const filteredBlogPosts = blogPosts.filter((post) => {
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab("oracoes");
-                    setSelectedBlogPost(null);
-                    setIsMobileMenuOpen(false);
-                  }}
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("oracoes");
+  setSelectedBlogPost(null);
+  setIsMobileMenuOpen(false);
+}}
                   className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <Heart className="h-5 w-5" />
@@ -1278,25 +1680,55 @@ const filteredBlogPosts = blogPosts.filter((post) => {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setActiveTab("blog");
-                    setSelectedPrayer(null);
-                    setIsMobileMenuOpen(false);
-                  }}
+                  
+
+
+onClick={() => {
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("blog");
+  setSelectedPrayer(null);
+  setIsMobileMenuOpen(false);
+}}
+
+
+
+
                   className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <FileText className="h-5 w-5" />
                   Artigos & Formação
                 </button>
 
+
+
+
+<button
+  type="button"
+  onClick={() => {
+    setIsMobileMenuOpen(false);
+    setShowSupportModal(true);
+  }}
+  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+>
+  <LifeBuoy className="h-5 w-5" />
+  Suporte
+</button>
+
+
+
+
+
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab("donations");
-                    setSelectedPrayer(null);
-                    setSelectedBlogPost(null);
-                    setIsMobileMenuOpen(false);
-                  }}
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("donations");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+  setIsMobileMenuOpen(false);
+}}
                   className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <Gift className="h-5 w-5" />
@@ -1306,11 +1738,13 @@ const filteredBlogPosts = blogPosts.filter((post) => {
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab("profile");
-                    setSelectedPrayer(null);
-                    setSelectedBlogPost(null);
-                    setIsMobileMenuOpen(false);
-                  }}
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("profile");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+  setIsMobileMenuOpen(false);
+}}
                   className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <User className="h-5 w-5" />
@@ -1321,11 +1755,13 @@ const filteredBlogPosts = blogPosts.filter((post) => {
                   <button
                     type="button"
                     onClick={() => {
-                      setActiveTab("admin");
-                      setSelectedPrayer(null);
-                      setSelectedBlogPost(null);
-                      setIsMobileMenuOpen(false);
-                    }}
+  window.history.pushState({}, "", "/");
+
+  setActiveTab("admin");
+  setSelectedPrayer(null);
+  setSelectedBlogPost(null);
+  setIsMobileMenuOpen(false);
+}}
                     className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
                   >
                     <Shield className="h-5 w-5 text-amber-600" />
@@ -1624,11 +2060,22 @@ const filteredBlogPosts = blogPosts.filter((post) => {
               </div>
 
               {loadingSanto ? (
-                <div className="flex flex-col items-center justify-center py-20 text-nature-secondary gap-3">
-                  <RefreshCw className="w-8 h-8 animate-spin text-nature-primary" />
-                  <span className="font-serif italic text-sm">O Irmão Teófilo está buscando a história dos santos nos arquivos e documentos...</span>
-                </div>
-              ) : santo ? (
+  <div className="flex flex-col items-center justify-center py-20 text-nature-secondary gap-3">
+    <RefreshCw className="w-8 h-8 animate-spin text-nature-primary" />
+    <span className="font-serif italic text-sm">
+      O Irmão Teófilo está buscando a história dos santos nos arquivos e documentos...
+    </span>
+  </div>
+) : santoError ? (
+  <div
+    className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center dark:border-red-900 dark:bg-red-950/30"
+    id="santo-error"
+  >
+    <p className="text-sm font-semibold text-red-700 dark:text-red-300">
+      {santoError}
+    </p>
+  </div>
+) : santo ? (
                 <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl overflow-hidden shadow-xs" id="santo-card">
                   {/* Banner Header Accent */}
                   <div className="h-3 bg-nature-primary" />
@@ -1725,12 +2172,23 @@ const filteredBlogPosts = blogPosts.filter((post) => {
                 </div>
               </div>
 
-              {loadingStudy ? (
-                <div className="flex flex-col items-center justify-center py-20 text-nature-secondary gap-3">
-                  <RefreshCw className="w-8 h-8 animate-spin text-nature-primary" />
-                  <span className="font-serif italic text-sm">O Irmão Teófilo está reunindo os dados do Catecismo e as citações bíblicas...</span>
-                </div>
-              ) : studyGuide ? (
+             {loadingStudy ? (
+  <div className="flex flex-col items-center justify-center py-20 text-nature-secondary gap-3">
+    <RefreshCw className="w-8 h-8 animate-spin text-nature-primary" />
+    <span className="font-serif italic text-sm">
+      O Irmão Teófilo está reunindo os dados do Catecismo e as citações bíblicas...
+    </span>
+  </div>
+) : studyError ? (
+  <div
+    className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center dark:border-red-900 dark:bg-red-950/30"
+    id="study-error"
+  >
+    <p className="text-sm font-semibold text-red-700 dark:text-red-300">
+      {studyError}
+    </p>
+  </div>
+) : studyGuide ? (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   
                   {/* Left content column */}
@@ -1985,10 +2443,20 @@ const filteredBlogPosts = blogPosts.filter((post) => {
 
     <button
       type="button"
-      onClick={() => {
-        setSelectedBlogPostError(null);
-        setSelectedBlogPost(null);
-      }}
+      
+
+
+onClick={() => {
+  window.history.pushState({}, "", "/");
+
+  setSelectedBlogPostError(null);
+  setSelectedBlogPost(null);
+}}
+
+
+
+
+
       className="mt-4 rounded-xl bg-nature-primary px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-nature-heading"
     >
       Voltar aos artigos
@@ -2048,11 +2516,24 @@ const filteredBlogPosts = blogPosts.filter((post) => {
 
 <button
   type="button"
-  onClick={() => {
-    setSelectedBlogPost(null);
-    setSelectedBlogPostError(null);
-    void loadPublishedBlogPosts();
-  }}
+  
+
+
+
+onClick={() => {
+  window.history.pushState({}, "", "/");
+
+  setSelectedBlogPost(null);
+  setSelectedBlogPostError(null);
+  void loadPublishedBlogPosts();
+}}
+
+
+
+
+
+
+
   className="text-xs font-bold text-nature-primary hover:underline"
 >
   ← Voltar aos Artigos
@@ -2164,7 +2645,15 @@ const filteredBlogPosts = blogPosts.filter((post) => {
                           key={post.id}
                          
 
+
+
 onClick={() => {
+  const articlePath = `${BLOG_ROUTE_PREFIX}${encodeURIComponent(
+    post.slug
+  )}`;
+
+  window.history.pushState({}, "", articlePath);
+
   void loadPublishedBlogPostBySlug(post.slug);
 }}
 

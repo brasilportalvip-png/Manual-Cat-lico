@@ -27,6 +27,9 @@ import SEOConfig from "./SEOConfig";
 import { getAuth } from "firebase/auth";
 
 
+const API_URL = "https://manual-cat-lico.vercel.app";
+
+
 interface AdminUser {
   id: string;
   uid: string;
@@ -105,7 +108,7 @@ const [statsError, setStatsError] = useState<string | null>(null);
       }
 
       const token = await currentUser.getIdToken();
-      const response = await fetch("/api/admin/users", {
+      const response = await fetch(`${API_URL}/api/admin/users`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await response.json();
@@ -140,7 +143,7 @@ const loadAdminStats = async () => {
 
     const token = await currentUser.getIdToken();
 
-    const response = await fetch("/api/admin/stats", {
+    const response = await fetch(`${API_URL}/api/admin/stats`, {
       headers: {
         Authorization: `Bearer ${token}`,
       },
@@ -202,29 +205,50 @@ const loadAdminStats = async () => {
     );
   }, [adminUsers, userSearch]);
 
-  const updateAdminUser = async (user: AdminUser, updates: Record<string, unknown>) => {
-    try {
-      const currentUser = getAuth().currentUser;
-      if (!currentUser) throw new Error("Administrador não autenticado.");
+  const updateAdminUser = async (
+  user: AdminUser,
+  updates: Record<string, unknown>
+) => {
+  try {
+    const currentUser = getAuth().currentUser;
 
-      const token = await currentUser.getIdToken();
-      const response = await fetch(`/api/admin/users/${encodeURIComponent(user.uid)}`, {
+    if (!currentUser) {
+      throw new Error("Administrador não autenticado.");
+    }
+
+    const token = await currentUser.getIdToken();
+
+    const response = await fetch(
+      `${API_URL}/api/admin/users/${encodeURIComponent(user.uid)}`,
+      {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(updates),
-      });
-      const data = await response.json();
+      }
+    );
 
-      if (!response.ok) throw new Error(data.error || "Não foi possível atualizar o usuário.");
-      await loadAdminUsers();
-    } catch (error: any) {
-      alert(error?.message || "Erro ao atualizar usuário.");
+    let data: any = null;
+
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
     }
-  };
 
+    if (!response.ok) {
+      throw new Error(
+        data?.error || "Não foi possível atualizar o usuário."
+      );
+    }
+
+    await loadAdminUsers();
+  } catch (error: any) {
+    alert(error?.message || "Erro ao atualizar usuário.");
+  }
+};
   const handleEditCredits = async (user: AdminUser) => {
     const value = window.prompt(
       `Informe o novo saldo de créditos para ${user.displayName}:`,
@@ -280,7 +304,7 @@ const loadBlogArticles = async () => {
 
     const token = await currentUser.getIdToken();
 
-    const response = await fetch("/api/admin/blog", {
+    const response = await fetch(`${API_URL}/api/admin/blog`, {
       headers: {
         Authorization: `Bearer ${token}`,
       },
@@ -335,12 +359,6 @@ const loadBlogArticles = async () => {
 
 
 
-
-
-
-
-
-
 const handlePublishBlogArticle = async (articleId: string) => {
   try {
     const currentUser = getAuth().currentUser;
@@ -352,7 +370,7 @@ const handlePublishBlogArticle = async (articleId: string) => {
     const token = await currentUser.getIdToken();
 
     const response = await fetch(
-      `/api/admin/blog/${encodeURIComponent(articleId)}/status`,
+      `${API_URL}/api/admin/blog/${encodeURIComponent(articleId)}/status`,
       {
         method: "PATCH",
         headers: {
@@ -375,8 +393,7 @@ const handlePublishBlogArticle = async (articleId: string) => {
 
     if (!response.ok) {
       throw new Error(
-        data?.error ||
-          "Não foi possível publicar o artigo."
+        data?.error || "Não foi possível publicar o artigo."
       );
     }
 
@@ -393,6 +410,11 @@ const handlePublishBlogArticle = async (articleId: string) => {
     );
   }
 };
+
+
+
+
+
 
 const handleRejectBlogArticle = async (articleId: string) => {
   const confirmed = window.confirm(
@@ -413,7 +435,7 @@ const handleRejectBlogArticle = async (articleId: string) => {
     const token = await currentUser.getIdToken();
 
     const response = await fetch(
-      `/api/admin/blog/${encodeURIComponent(articleId)}/status`,
+      `${API_URL}/api/admin/blog/${encodeURIComponent(articleId)}/status`,
       {
         method: "PATCH",
         headers: {
@@ -436,8 +458,7 @@ const handleRejectBlogArticle = async (articleId: string) => {
 
     if (!response.ok) {
       throw new Error(
-        data?.error ||
-          "Não foi possível rejeitar o artigo."
+        data?.error || "Não foi possível rejeitar o artigo."
       );
     }
 
@@ -484,7 +505,7 @@ e.preventDefault();
     const token = await currentUser.getIdToken();
 
     const generationResponse = await fetch(
-      "/api/generate-article",
+`${API_URL}/api/generate-article`,
       {
         method: "POST",
         headers: {
@@ -508,7 +529,7 @@ e.preventDefault();
     }
 
     const saveResponse = await fetch(
-      "/api/admin/blog",
+      `${API_URL}/api/admin/blog`,
       {
         method: "POST",
         headers: {
@@ -896,8 +917,12 @@ const stats = [
                           >
                             Editar créditos
                           </button>
-                          
 
+
+
+
+
+                          
 <button
   type="button"
   onClick={async () => {
@@ -911,7 +936,9 @@ const stats = [
       const token = await currentUser.getIdToken();
 
       const response = await fetch(
-        `/api/admin/users/${encodeURIComponent(user.uid)}/status`,
+        `${API_URL}/api/admin/users/${encodeURIComponent(
+          user.uid
+        )}/status`,
         {
           method: "PATCH",
           headers: {
@@ -924,11 +951,17 @@ const stats = [
         }
       );
 
-      const data = await response.json();
+      let data: any = null;
+
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
 
       if (!response.ok) {
         throw new Error(
-          data.error ||
+          data?.error ||
             "Não foi possível alterar o status do usuário."
         );
       }
@@ -956,6 +989,17 @@ const stats = [
   {user.disabled ? "Desbloquear" : "Bloquear"}
 </button>
 
+
+
+
+
+
+
+
+
+
+
+    
 
 
 

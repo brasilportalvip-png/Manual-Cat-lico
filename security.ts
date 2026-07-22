@@ -19,7 +19,9 @@ function normalizeOrigin(value: string): string {
 function buildAllowedOrigins(appUrl?: string): Set<string> {
   const origins = new Set<string>();
 
-  if (appUrl) origins.add(normalizeOrigin(appUrl));
+  if (appUrl) {
+    origins.add(normalizeOrigin(appUrl));
+  }
 
   if (process.env.VERCEL_URL) {
     origins.add(normalizeOrigin(`https://${process.env.VERCEL_URL}`));
@@ -30,6 +32,11 @@ function buildAllowedOrigins(appUrl?: string): Set<string> {
       normalizeOrigin(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`)
     );
   }
+
+  // Aplicativo Android com Capacitor
+  origins.add("https://localhost");
+  origins.add("http://localhost");
+  origins.add("capacitor://localhost");
 
   if (process.env.NODE_ENV !== "production") {
     origins.add("http://localhost:3000");

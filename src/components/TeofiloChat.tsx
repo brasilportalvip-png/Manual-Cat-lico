@@ -1,14 +1,30 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Send, Compass, Sparkles, BookOpen, Heart, Trash2, Shield, AlertCircle } from "lucide-react";
+import {
+  Send,
+  Compass,
+  Sparkles,
+  BookOpen,
+  Heart,
+  Trash2,
+  Shield,
+  AlertCircle,
+} from "lucide-react";
 import { Message } from "../types";
 import { auth } from "../firebase";
 
-
+const API_URL = "https://manual-cat-lico.vercel.app";
 
 interface TeofiloChatProps {
   initialPrompt?: string;
   onCreditsChange?: (remainingCredits: number) => void;
 }
+
+
+
+
+
+
+
 
 export default function TeofiloChat({
   initialPrompt,
@@ -114,9 +130,7 @@ const handleSendMessage = async (textToSend: string) => {
 
   setError(null);
 
-const previousMessages = messages;
-
-const currentUser = auth.currentUser;
+  const currentUser = auth.currentUser;
 
   if (!currentUser) {
     setError(
@@ -145,57 +159,66 @@ const currentUser = auth.currentUser;
     setMessages(updatedMessages);
     setInput("");
 
-    const response = await fetch("/api/chat", {
+    const response = await fetch(`${API_URL}/api/chat`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${idToken}`,
       },
-     body: JSON.stringify({
-  messages: updatedMessages
-    .slice(-20)
-    .map((message) => ({
-      role: message.role,
-      content: message.content,
-    })),
-}),
+      body: JSON.stringify({
+        messages: updatedMessages.map((message) => ({
+          role: message.role,
+          content: message.content,
+        })),
+      }),
     });
+
+    let data: any = null;
+
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
 
     
 
 
 if (!response.ok) {
-  let errorMessage =
-    "Não foi possível obter uma resposta do Irmão Teófilo.";
-
-  try {
-    const errorData = await response.json();
-
-    if (
-      typeof errorData?.remainingCredits === "number" &&
-      Number.isFinite(errorData.remainingCredits)
-    ) {
-      onCreditsChange?.(errorData.remainingCredits);
-    }
-
-    if (
-      typeof errorData?.error === "string" &&
-      errorData.error.trim()
-    ) {
-      errorMessage = errorData.error.trim();
-    }
-  } catch {
-    // Resposta sem JSON.
+  /**
+   * O backend pode devolver o saldo atualizado mesmo quando ocorreu
+   * uma falha, por exemplo quando os créditos foram devolvidos após
+   * um erro temporário do Gemini.
+   */
+  if (
+    typeof data?.remainingCredits === "number" &&
+    Number.isFinite(data.remainingCredits)
+  ) {
+    onCreditsChange?.(data.remainingCredits);
   }
 
-  throw new Error(errorMessage);
+  throw new Error(
+    data?.error ||
+      data?.message ||
+      "Não foi possível obter uma resposta do Irmão Teófilo."
+  );
 }
 
 
 
-    
 
-const data = await response.json();
+
+
+
+
+if (
+  typeof data?.content !== "string" ||
+  !data.content.trim()
+) {
+  throw new Error(
+    "O servidor não enviou uma resposta válida."
+  );
+}
 
 if (
   typeof data?.remainingCredits === "number" &&
@@ -204,55 +227,47 @@ if (
   onCreditsChange?.(data.remainingCredits);
 }
 
-if (
-  typeof data?.content !== "string" ||
-  !data.content.trim()
-) {
-
-
-
-
-      throw new Error(
-        "O servidor não enviou uma resposta válida."
-      );
-    }
-
-    const assistantMsg: Message = {
-      id: crypto.randomUUID(),
-      role: "assistant",
-      content: data.content.trim(),
-      timestamp: new Date().toLocaleTimeString("pt-BR", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    };
-
-    setMessages((previousMessages) => [
-      ...previousMessages,
-      assistantMsg,
-    ]);
-  
-
-} catch (error: unknown) {
-  console.error("Erro ao enviar mensagem:", error);
-
-  setMessages(previousMessages);
-  setInput(cleanText);
-
-  setError(
-    error instanceof Error
-      ? error.message
-      : "Não foi possível conectar com o Irmão Teófilo."
-  );
-} finally {
-
-
-
-    setIsLoading(false);
-  }
+const assistantMsg: Message = {
+  id: crypto.randomUUID(),
+  role: "assistant",
+  content: data.content.trim(),
+  timestamp: new Date().toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  }),
 };
 
 
+
+
+
+
+
+
+
+
+setMessages((previousMessages) => [
+  ...previousMessages,
+  assistantMsg,
+]);
+
+
+
+
+
+
+  } catch (error: unknown) {
+    console.error("Erro ao enviar mensagem:", error);
+
+    setError(
+      error instanceof Error
+        ? error.message
+        : "Não foi possível conectar com o Irmão Teófilo."
+    );
+  } finally {
+    setIsLoading(false);
+  }
+};
 
 
 

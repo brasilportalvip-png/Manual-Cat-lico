@@ -14,6 +14,9 @@ import {
 } from "lucide-react";
 import { TraditionalPrayer, UserLog } from "../types";
 import { auth } from "../firebase";
+import { Browser } from "@capacitor/browser";
+
+const API_URL = "https://manual-cat-lico.vercel.app";
 
 interface UserProfileProps {
   isDarkMode: boolean;
@@ -49,7 +52,7 @@ interface UserProfileProps {
   };
 }
 
-type CheckoutPlan = "prata" | "ouro";
+type CheckoutPlan = "prata" | "ouro" | "diamante";
 
 export default function UserProfile({
   isDarkMode,
@@ -71,73 +74,102 @@ export default function UserProfile({
       ? userProfile.credits
       : offers;
 
-  const startCheckout = async (plan: CheckoutPlan) => {
-    if (checkoutLoading) return;
+  
 
-    setCheckoutError("");
-    setCheckoutLoading(plan);
 
-    try {
-      const currentUser = auth.currentUser;
 
-      if (!currentUser) {
-        throw new Error(
-          "Você precisa entrar na sua conta antes de comprar créditos."
-        );
-      }
 
-      const token = await currentUser.getIdToken(true);
+const startCheckout = async (plan: CheckoutPlan) => {
+  if (checkoutLoading) {
+    return;
+  }
 
-      const response = await fetch("/api/payments/create-preference", {
+  setCheckoutError("");
+  setCheckoutLoading(plan);
+
+  try {
+    const currentUser = auth.currentUser;
+
+    if (!currentUser) {
+      throw new Error(
+        "Você precisa entrar na sua conta antes de comprar créditos."
+      );
+    }
+
+    const token = await currentUser.getIdToken(true);
+
+    const response = await fetch(
+      `${API_URL}/api/payments/create-preference`,
+      {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ planId: plan })
-      });
-
-      let data: any = null;
-
-      try {
-        data = await response.json();
-      } catch {
-        data = null;
+        body: JSON.stringify({
+          planId: plan,
+        }),
       }
+    );
 
-      if (!response.ok) {
-        throw new Error(
-          data?.error ||
-            data?.message ||
-            "Não foi possível iniciar o pagamento."
-        );
-      }
+    let data: any = null;
 
-      const checkoutUrl =
-        data?.init_point ||
-        data?.initPoint ||
-        data?.checkoutUrl ||
-        data?.url;
-
-      if (!checkoutUrl || typeof checkoutUrl !== "string") {
-        throw new Error(
-          "O Mercado Pago não retornou o endereço do checkout."
-        );
-      }
-
-      window.location.assign(checkoutUrl);
-    } catch (error) {
-      console.error("Erro ao iniciar checkout do Mercado Pago:", error);
-
-      setCheckoutError(
-        error instanceof Error
-          ? error.message
-          : "Não foi possível iniciar o pagamento."
-      );
-
-      setCheckoutLoading(null);
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
     }
-  };
+
+    if (!response.ok) {
+      throw new Error(
+        data?.error ||
+          data?.message ||
+          "Não foi possível iniciar o pagamento."
+      );
+    }
+
+    const checkoutUrl =
+      data?.checkoutUrl ||
+      data?.init_point ||
+      data?.initPoint ||
+      data?.url;
+
+    if (
+      typeof checkoutUrl !== "string" ||
+      !checkoutUrl.trim()
+    ) {
+      throw new Error(
+        "O Mercado Pago não retornou o endereço do checkout."
+      );
+    }
+
+    await Browser.open({
+      url: checkoutUrl.trim(),
+      presentationStyle: "fullscreen",
+    });
+
+    setCheckoutLoading(null);
+  } catch (error: unknown) {
+    console.error(
+      "Erro ao iniciar checkout do Mercado Pago:",
+      error
+    );
+
+    setCheckoutError(
+      error instanceof Error
+        ? error.message
+        : "Não foi possível iniciar o pagamento."
+    );
+
+    setCheckoutLoading(null);
+  }
+};
+
+
+
+
+
+
 
   return (
     <div
@@ -224,10 +256,12 @@ export default function UserProfile({
               </p>
             </div>
 
-            <div
-              className="grid grid-cols-1 sm:grid-cols-3 gap-4"
-              id="credit-plans"
-            >
+       <div
+  className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
+  id="credit-plans"
+>     
+
+
               {/* Free */}
               <div className="border border-nature-border rounded-2xl p-5 text-center flex flex-col justify-between h-56 bg-nature-bg/30 dark:bg-stone-850/30">
                 <div>
@@ -309,47 +343,117 @@ export default function UserProfile({
                 </div>
               </div>
 
-              {/* Ouro */}
-              <div className="border border-nature-border rounded-2xl p-5 hover:border-nature-primary hover:shadow-xs transition-all text-center flex flex-col justify-between h-56 bg-nature-bg/30 dark:bg-stone-850/30">
-                <div>
-                  <span className="text-[9px] font-bold text-nature-muted uppercase">
-                    Plano
-                  </span>
+              
 
-                  <h4 className="font-serif text-2xl font-black text-nature-heading mt-1">
-                    Ouro
-                  </h4>
 
-                  <span className="text-[10px] font-bold text-nature-secondary uppercase tracking-widest">
-                    125 créditos
-                  </span>
+{/* Ouro */}
+<div className="border border-nature-border rounded-2xl p-5 hover:border-nature-primary hover:shadow-xs transition-all text-center flex flex-col justify-between h-56 bg-nature-bg/30 dark:bg-stone-850/30">
+  <div>
+    <span className="text-[9px] font-bold text-nature-muted uppercase">
+      Plano
+    </span>
 
-                  <p className="text-[10px] text-nature-muted mt-2 leading-tight">
-                    Equivale a até 25 perguntas.
-                  </p>
-                </div>
+    <h4 className="font-serif text-2xl font-black text-nature-heading mt-1">
+      Ouro
+    </h4>
 
-                <div>
-                  <span className="text-lg font-serif font-bold text-nature-primary block mb-3">
-                    R$ 120,00
-                  </span>
+    <span className="text-[10px] font-bold text-nature-secondary uppercase tracking-widest">
+      100 créditos
+    </span>
 
-                  <button
-                    type="button"
-                    onClick={() => startCheckout("ouro")}
-                    disabled={checkoutLoading !== null}
-                    className="w-full py-2 px-3 bg-nature-primary hover:bg-nature-heading disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
-                  >
-                    {checkoutLoading === "ouro" && (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    )}
+    <p className="text-[10px] text-nature-muted mt-2 leading-tight">
+      Equivale a até 20 perguntas.
+    </p>
+  </div>
 
-                    {checkoutLoading === "ouro"
-                      ? "Abrindo checkout..."
-                      : "Comprar"}
-                  </button>
-                </div>
-              </div>
+  <div>
+    <span className="text-lg font-serif font-bold text-nature-primary block mb-3">
+      R$ 120,00
+    </span>
+
+    <button
+      type="button"
+      onClick={() => startCheckout("ouro")}
+      disabled={checkoutLoading !== null}
+      className="w-full py-2 px-3 bg-nature-primary hover:bg-nature-heading disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
+    >
+      {checkoutLoading === "ouro" && (
+        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+      )}
+
+      {checkoutLoading === "ouro"
+        ? "Abrindo checkout..."
+        : "Comprar"}
+    </button>
+  </div>
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+{/* Diamante */}
+<div className="border border-nature-border rounded-2xl p-5 hover:border-nature-primary hover:shadow-xs transition-all text-center flex flex-col justify-between h-56 bg-nature-bg/30 dark:bg-stone-850/30">
+  <div>
+    <span className="text-[9px] font-bold text-nature-muted uppercase">
+      Plano
+    </span>
+
+    <h4 className="font-serif text-2xl font-black text-nature-heading mt-1">
+      Diamante
+    </h4>
+
+    <span className="text-[10px] font-bold text-nature-secondary uppercase tracking-widest">
+      200 créditos
+    </span>
+
+    <p className="text-[10px] text-nature-muted mt-2 leading-tight">
+      Equivale a até 40 perguntas.
+    </p>
+  </div>
+
+  <div>
+    <span className="text-lg font-serif font-bold text-nature-primary block mb-3">
+      R$ 200,00
+    </span>
+
+    <button
+      type="button"
+      onClick={() => startCheckout("diamante")}
+      disabled={checkoutLoading !== null}
+      className="w-full py-2 px-3 bg-nature-primary hover:bg-nature-heading disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
+    >
+      {checkoutLoading === "diamante" && (
+        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+      )}
+
+      {checkoutLoading === "diamante"
+        ? "Abrindo checkout..."
+        : "Comprar"}
+    </button>
+  </div>
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+
             </div>
 
             {checkoutError && (
