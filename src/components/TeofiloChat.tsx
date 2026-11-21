@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
+import ChatMarkdown from "./ChatMarkdown";
 import {
   Send,
   Compass,
@@ -400,9 +401,13 @@ setMessages((previousMessages) => [
                   }`}
                   id={`message-bubble-${msg.id}`}
                 >
-                  <div className="prose prose-stone prose-sm leading-relaxed whitespace-pre-wrap font-sans text-sm">
-                    {msg.content}
-                  </div>
+                  {msg.role === "assistant" ? (
+                    <ChatMarkdown content={msg.content} />
+                  ) : (
+                    <div className="prose prose-stone prose-sm leading-relaxed whitespace-pre-wrap font-sans text-sm">
+                      {msg.content}
+                    </div>
+                  )}
                   {msg.role === "assistant" && msg.sources && msg.sources.length > 0 && (
                     <div className="mt-3 pt-2 border-t border-nature-border text-[11px] text-nature-secondary" id={`message-sources-${msg.id}`}>
                       <span className="font-semibold">Fontes: </span>
