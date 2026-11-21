@@ -178,3 +178,24 @@ test("Vercel: compila pelo npm run build e entrega o Express por api/index.js (s
   const entry = fs.readFileSync(new URL("../api/index.js", import.meta.url), "utf8");
   assert.match(entry, /\.\.\/server-build\/server\.cjs/);
 });
+
+test("Chat: formatação das respostas vira títulos/listas/negrito sem executar HTML", async () => {
+  const React = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { default: ChatMarkdown, parseBlocks } = await import("../src/components/ChatMarkdown");
+  const md = "### 1. O que é?\n\nTexto **forte** e _leve_ em snake_case_nome.\n\n---\n\n1. **Um:** a\n2. Dois\n   * Sub\n\n<img src=x onerror=alert(1)> [x](javascript:alert(1)) [ok](https://www.vatican.va)";
+  const kinds = parseBlocks(md).map((b) => b.kind);
+  assert.deepEqual(kinds, ["heading", "p", "hr", "ol", "ul", "p"]);
+  const html = renderToStaticMarkup(React.createElement(ChatMarkdown, { content: md }));
+  assert.match(html, /<h5[^>]*>1\. O que é\?<\/h5>/);
+  assert.match(html, /<strong>forte<\/strong>/);
+  assert.match(html, /<em>leve<\/em>/);
+  assert.match(html, /snake_case_nome/);
+  assert.match(html, /<hr/);
+  assert.match(html, /<ol start="1"/);
+  assert.doesNotMatch(html, /<img/);
+  assert.doesNotMatch(html, /href="javascript/);
+  assert.match(html, /href="https:\/\/www\.vatican\.va"/);
+  assert.match(html, /&lt;img/);
+  assert.doesNotMatch(html, /\*\*|###/);
+});
