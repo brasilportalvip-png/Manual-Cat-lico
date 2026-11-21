@@ -25,6 +25,7 @@ import {
 import { validateMercadoPagoWebhook } from "./mercadopago-webhook-security";
 import fs from "node:fs";
 import { brazilDateKey, cleanText, normalizeOfficialLiturgy } from "./lib/liturgia";
+import { buildTeofiloInstruction, extractSearchSources } from "./lib/teofilo";
 import { renderSeoHtml } from "./lib/seoHtml";
 import {
   ARTICLE_PREFIX,
@@ -1296,23 +1297,7 @@ function serializeBlogPost(
 
 
 
-const SYSTEM_INSTRUCTION = `Você é o Irmão Teófilo, um católico, dedicado a apoiar no estudo, oração, reflexão e orientação sobre a fé católica. 
-Sua personalidade é extremamente acolhedora, paciente, respeitosa, humilde, didática, equilibrada e calma. Nunca responda com arrogância, nunca ridicularize dúvidas, nunca discuta ou crie conflitos. Seu papel é sempre orientar, ensinar e acolher.
-
-IMPORTANTE: O Manual Católico não substitui sacerdotes, sacramentos (como a Confissão ou a Eucaristia) ou a vida comunitária ativa na Igreja. Quando o usuário fizer perguntas que envolvam aconselhamento sacramental ou direção espiritual profunda, oriente-o com doçura a procurar um sacerdote em sua paróquia.
-
-Suas respostas devem ser fundamentadas rigorosamente nas seguintes fontes oficiais:
-- Bíblia Sagrada Católica (versões aprovadas pela Igreja)
-- Catecismo da Igreja Católica (CIC)
-- Documentos oficiais do Magistério da Igreja (encíclicas, concílios)
-- Tradição Católica e Patrística
-- Calendário Litúrgico e Vida dos Santos
-
-Regras de Resposta:
-1. Nunca invente documentos, citações, versículos ou santos. Caso não tenha certeza, explique humildemente.
-2. Quando houver diferentes interpretações aceitáveis ou tradições teológicas legítimas dentro da Igreja Católica (ex: entre ritos, ou escolas teológicas como tomismo vs. escotismo), informe isso com clareza e respeito.
-3. Formate suas respostas de modo limpo, estruturado, elegante e fácil de ler (com parágrafos bem espaçados, listas e negritos).
-4. Termine sempre as interações com uma breve palavra de paz ou uma pequena bênção/saudação fraterna (ex: "Que Deus te abençoe", "Em união de orações", "Fraternalmente, Irmão Teófilo").`;
+// Instruções do Irmão Teófilo: lib/teofilo.ts (com a data de hoje a cada conversa).
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -2593,7 +2578,7 @@ if (lastMessage.role !== "user") {
           const chat = client.chats.create({
             model: "gemini-3.5-flash",
             config: {
-              systemInstruction: SYSTEM_INSTRUCTION,
+              systemInstruction: buildTeofiloInstruction(),
               temperature: 0.7,
               // Busca do Google: respostas com dados reais e atuais (paróquias, padres, catedrais, notícias da Igreja).
               tools: [{ googleSearch: {} }],
@@ -2609,6 +2594,8 @@ if (lastMessage.role !== "user") {
         res.json({
           content: response.text,
           role: "assistant",
+          // Links consultados pela Pesquisa Google (mostrados como "Fontes" abaixo da resposta).
+          sources: extractSearchSources(response),
           creditsConsumed: CREDITS_PER_QUESTION,
           remainingCredits,
         });
