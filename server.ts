@@ -26,18 +26,22 @@ import { validateMercadoPagoWebhook } from "./mercadopago-webhook-security";
 import fs from "node:fs";
 import { brazilDateKey, cleanText, isSaintDateInRange, normalizeOfficialLiturgy, saintFromLiturgyName } from "./lib/liturgia";
 import { buildTeofiloInstruction, extractSearchSources, extractSearchSuggestionsHtml } from "./lib/teofilo";
-import { EmptyGeminiResponseError, generateWithFallback } from "./lib/geminiModels";
+import { EmptyGeminiResponseError, generateWithFallback, getTextModels } from "./lib/geminiModels";
 import { renderSeoHtml } from "./lib/seoHtml";
+import { groupDuplicateArticles } from "./lib/blogDuplicates";
 import {
   ARTICLE_PREFIX,
   CONTACT_EMAIL,
   OG_IMAGE,
   PAGE_META,
+  PRAYER_PREFIX,
   SITEMAP_PAGES,
   SITE_NAME,
   SITE_URL,
   tabFromPath,
 } from "./src/site/routes";
+import { TRADITIONAL_PRAYERS } from "./src/data/prayers";
+import { articleBodyHtml, articleHref, prayerBodyHtml, prayerHref, ssrShell, type SsrLink } from "./lib/ssrContent";
 
 
 
@@ -45,17 +49,19 @@ import {
 dotenv.config();
 
 
-const mercadoPagoAccessToken = process.env.MERCADO_PAGO_ACCESS_TOKEN;
+// O Mercado Pago só é exigido nas rotas de pagamento: sem o token, o resto do
+// site (liturgia, orações, artigos, páginas legais) continua no ar.
+let mercadoPagoConfigInstance: MercadoPagoConfig | null = null;
 
-if (!mercadoPagoAccessToken) {
-  throw new Error(
-    "MERCADO_PAGO_ACCESS_TOKEN não configurado nas variáveis de ambiente."
-  );
+function getMercadoPagoClient(): MercadoPagoConfig {
+  if (mercadoPagoConfigInstance) return mercadoPagoConfigInstance;
+  const accessToken = process.env.MERCADO_PAGO_ACCESS_TOKEN?.trim();
+  if (!accessToken) {
+    throw new Error("MERCADO_PAGO_ACCESS_TOKEN não configurado nas variáveis de ambiente.");
+  }
+  mercadoPagoConfigInstance = new MercadoPagoConfig({ accessToken });
+  return mercadoPagoConfigInstance;
 }
-
-const mercadoPagoClient = new MercadoPagoConfig({
-  accessToken: mercadoPagoAccessToken,
-});
 
 
 const MERCADO_PAGO_PLANS = {
@@ -243,6 +249,12 @@ type RegistrationSecurityResult = {
 };
 
 function getRequestIp(req: express.Request): string {
+  // Na Vercel, este cabeçalho é definido pela própria plataforma (não pode ser forjado).
+  const vercelIp = req.headers["x-vercel-forwarded-for"] || req.headers["x-real-ip"];
+  if (typeof vercelIp === "string" && vercelIp.trim()) {
+    return vercelIp.split(",")[0].trim();
+  }
+
   const forwardedFor = req.headers["x-forwarded-for"];
 
   if (typeof forwardedFor === "string" && forwardedFor.trim()) {
@@ -488,6 +500,23 @@ function getGeminiClient(): GoogleGenAI {
 
 
 
+const BLOG_COVER_MAX_ATTEMPTS = 3;
+
+/** Pede composições diferentes das capas recentes; a cada nova tentativa, muda o enquadramento. */
+function buildCoverVarietyLines(recentCovers: string[], attempt: number): string[] {
+  const lines: string[] = [];
+  const recent = recentCovers.filter((c) => typeof c === "string" && c.trim()).slice(0, 12);
+  if (recent.length) {
+    lines.push(
+      "Esta capa precisa ser visualmente diferente das capas recentes do site (outra cena, outro enquadramento, outra paleta e outro símbolo principal). Capas recentes:",
+      ...recent.map((c) => `- ${c.replace(/\s+/g, " ").trim().slice(0, 160)}`)
+    );
+  }
+  const framings = ["", "Use um enquadramento aproximado (detalhe) em vez de cena aberta.", "Use uma cena aberta, com ambiente amplo e luz natural."];
+  if (attempt > 1 && framings[attempt - 1]) lines.push(framings[attempt - 1]);
+  return lines;
+}
+
 async function generateAndStoreBlogCover(
   article: {
     title: string;
@@ -648,8 +677,24 @@ async function generateAndStoreBlogCoverOnce(
 
 
 
-// Simple In-Memory Cache to preserve quota
-const apiCache = new Map<string, any>();
+// Cache em memória (economiza cota da IA). Limitado para não crescer sem fim:
+// ao passar do limite, os itens mais antigos saem primeiro.
+const API_CACHE_MAX_ENTRIES = 500;
+
+class BoundedCache<V> extends Map<string, V> {
+  set(key: string, value: V): this {
+    if (super.has(key)) super.delete(key);
+    super.set(key, value);
+    while (this.size > API_CACHE_MAX_ENTRIES) {
+      const oldest = this.keys().next().value;
+      if (oldest === undefined) break;
+      super.delete(oldest);
+    }
+    return this;
+  }
+}
+
+const apiCache = new BoundedCache<any>();
 
 // Global Rate Limit Cooldown State (5 minutes)
 let geminiCooldownUntil = 0;
@@ -692,8 +737,19 @@ async function callWithRetry<T>(fn: () => Promise<T>, retries = 3, delay = 600):
  * Mantém só as últimas mensagens da conversa (custo e limite da IA) e garante
  * que o histórico comece por uma pergunta do usuário.
  */
-function trimChatHistory<T extends { role?: unknown }>(messages: T[], max = 30): T[] {
-  let recent = messages.slice(-max);
+function trimChatHistory<T extends { role?: unknown; content?: unknown }>(messages: T[], max = 30): T[] {
+  // Mensagens seguidas do mesmo autor (ex.: pergunta que ficou sem resposta)
+  // viram uma só: o Gemini espera usuário e Irmão Teófilo alternados.
+  const merged: T[] = [];
+  for (const message of messages) {
+    const previous = merged[merged.length - 1];
+    if (previous && previous.role === message.role && typeof previous.content === "string" && typeof message.content === "string") {
+      merged[merged.length - 1] = { ...previous, content: `${previous.content}\n\n${message.content}` };
+    } else {
+      merged.push(message);
+    }
+  }
+  let recent = merged.slice(-max);
   while (recent.length > 1 && recent[0]?.role !== "user") recent = recent.slice(1);
   return recent;
 }
@@ -1414,6 +1470,10 @@ app.get("/sitemap.xml", async (req, res) => {
   } catch (error) {
     console.error("[Sitemap] não foi possível listar os artigos:", error);
   }
+  // Uma página por oração (texto completo, ótimo para buscas como "oração de São Miguel").
+  for (const prayer of TRADITIONAL_PRAYERS) {
+    entries.push(`  <url><loc>${SITE_URL}${PRAYER_PREFIX}${encodeURIComponent(prayer.id)}</loc><changefreq>yearly</changefreq><priority>0.6</priority></url>`);
+  }
   res.set("Cache-Control", "public, max-age=0, s-maxage=3600");
   res.type("application/xml").send(
     `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${entries.join("\n")}\n</urlset>\n`
@@ -1582,6 +1642,121 @@ const displayName =
 
 
 
+  // Planos de créditos (fonte única: o mesmo valor que o checkout cobra).
+  app.get("/api/plans", (req, res) => {
+    res.set("Cache-Control", "public, max-age=300");
+    res.json({
+      success: true,
+      creditsPerQuestion: CREDITS_PER_QUESTION,
+      freeCredits: FREE_PLAN_CREDITS,
+      plans: Object.values(MERCADO_PAGO_PLANS).map((plan) => ({
+        id: plan.id,
+        title: plan.title,
+        price: plan.price,
+        credits: plan.credits,
+        questions: Math.floor(plan.credits / CREDITS_PER_QUESTION),
+      })),
+    });
+  });
+
+  /** Valida o login (Bearer) e devolve o token decodificado, ou responde 401. */
+  async function requireUser(req: express.Request, res: express.Response) {
+    const match = (req.headers.authorization || "").match(/^Bearer\s+(.+)$/i);
+    if (!match) {
+      res.status(401).json({ error: "Token de autenticação não informado." });
+      return null;
+    }
+    try {
+      return await getAdminAuth().verifyIdToken(match[1]);
+    } catch {
+      res.status(401).json({ error: "Token de autenticação inválido ou expirado." });
+      return null;
+    }
+  }
+
+  // Histórico real de créditos (perguntas, estornos e compras) do usuário.
+  app.get("/api/users/me/activity", async (req, res) => {
+    const decodedToken = await requireUser(req, res);
+    if (!decodedToken) return;
+    try {
+      const db = getAdminDb();
+      const [logsSnapshot, paymentsSnapshot] = await Promise.all([
+        db.collection("users").doc(decodedToken.uid).collection("activityLogs").orderBy("createdAt", "desc").limit(30).get(),
+        db.collection("payments").where("userId", "==", decodedToken.uid).limit(30).get(),
+      ]);
+      const items = [
+        ...logsSnapshot.docs.map((doc) => {
+          const data = doc.data();
+          return {
+            id: doc.id,
+            type: typeof data.type === "string" ? data.type : "sistema",
+            description: typeof data.description === "string" ? data.description : "",
+            amount: typeof data.amount === "number" ? data.amount : null,
+            createdAt: firestoreDateToIso(data.createdAt),
+          };
+        }),
+        ...paymentsSnapshot.docs
+          .filter((doc) => doc.data().status === "credited")
+          .map((doc) => {
+            const data = doc.data();
+            return {
+              id: `payment-${doc.id}`,
+              type: "compra_ofertas",
+              description: `Compra do plano ${String(data.planId || "").toUpperCase()} (R$ ${Number(data.amount || 0).toFixed(2).replace(".", ",")})`,
+              amount: typeof data.credits === "number" ? data.credits : null,
+              createdAt: firestoreDateToIso(data.creditedAt || data.updatedAt),
+            };
+          }),
+      ]
+        .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
+        .slice(0, 30);
+      res.json({ success: true, items });
+    } catch (error) {
+      console.error("Erro ao carregar histórico do usuário:", error);
+      res.status(500).json({ error: "Não foi possível carregar o histórico." });
+    }
+  });
+
+  // Exclusão da conta pelo próprio usuário (LGPD e exigência do Google Play).
+  // Pagamentos ficam guardados pelo prazo da lei fiscal, sem vínculo com o perfil.
+  app.delete("/api/users/me", async (req, res) => {
+    const decodedToken = await requireUser(req, res);
+    if (!decodedToken) return;
+    const authTimeMs = Number(decodedToken.auth_time || 0) * 1000;
+    if (!authTimeMs || Date.now() - authTimeMs > 15 * 60 * 1000) {
+      res.status(401).json({ error: "Por segurança, confirme sua senha novamente antes de excluir a conta.", code: "reauth_required" });
+      return;
+    }
+    try {
+      const db = getAdminDb();
+      const userRef = db.collection("users").doc(decodedToken.uid);
+      const userDoc = await userRef.get();
+      if (userDoc.exists && userDoc.data()?.role === "admin") {
+        res.status(400).json({ error: "Contas de administrador não podem ser excluídas por aqui." });
+        return;
+      }
+      // Apaga o histórico em lotes de até 400 documentos.
+      for (;;) {
+        const batchSnapshot = await userRef.collection("activityLogs").limit(400).get();
+        if (batchSnapshot.empty) break;
+        const batch = db.batch();
+        batchSnapshot.docs.forEach((doc) => batch.delete(doc.ref));
+        await batch.commit();
+      }
+      await userRef.delete();
+      await getAdminAuth().deleteUser(decodedToken.uid);
+      await db.collection("admin_logs").add({
+        type: "user_self_deleted",
+        targetUserUid: decodedToken.uid,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Erro ao excluir conta:", error);
+      res.status(500).json({ error: "Não foi possível excluir a conta. Escreva para o suporte." });
+    }
+  });
+
 // Lista usuários para o painel administrativo.
 app.get("/api/admin/users", requireAdmin, async (req, res) => {
   try {
@@ -1591,21 +1766,23 @@ app.get("/api/admin/users", requireAdmin, async (req, res) => {
       .limit(200)
       .get();
 
+    // Situação no Firebase Authentication em lotes de 100 (uma chamada por lote).
+    const disabledByUid = new Map<string, boolean>();
+    const uids = usersSnapshot.docs.map((doc) => doc.id);
+    for (let start = 0; start < uids.length; start += 100) {
+      try {
+        const result = await getAdminAuth().getUsers(uids.slice(start, start + 100).map((uid) => ({ uid })));
+        result.users.forEach((authUser) => disabledByUid.set(authUser.uid, authUser.disabled));
+      } catch (authError) {
+        console.warn("Não foi possível consultar o Firebase Authentication:", authError);
+      }
+    }
+
     const users = await Promise.all(
       usersSnapshot.docs.map(async (userDoc) => {
         const data = userDoc.data();
 
-        let disabled = false;
-
-        try {
-          const authUser = await getAdminAuth().getUser(userDoc.id);
-          disabled = authUser.disabled;
-        } catch (authError) {
-          console.warn(
-            `Usuário ${userDoc.id} não encontrado no Firebase Authentication.`,
-            authError
-          );
-        }
+        const disabled = disabledByUid.get(userDoc.id) ?? data.disabled === true;
 
         return {
           id: userDoc.id,
@@ -1919,29 +2096,119 @@ app.patch(
 
 
 
+// Situação real dos serviços (substitui o antigo quadro fixo "tudo verde").
+app.get("/api/admin/health", requireAdmin, async (req, res) => {
+  const db = getAdminDb();
+  const check = async (fn: () => Promise<string>) => {
+    try {
+      return { ok: true, detail: await fn() };
+    } catch (error) {
+      return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+    }
+  };
+  const [firestore, blogAutomation, liturgy] = await Promise.all([
+    check(async () => {
+      await db.collection("users").limit(1).get();
+      return "Leitura funcionando";
+    }),
+    check(async () => {
+      const snap = await db.collection("blog_automation_logs").orderBy("dateKey", "desc").limit(1).get();
+      if (snap.empty) return "Nenhuma execução registrada ainda";
+      const data = snap.docs[0].data();
+      if (data.success === false) throw new Error(`Última execução (${data.dateKey}) falhou: ${data.error || "erro"}`);
+      return `Última execução: ${data.dateKey} (${data.status || "ok"})`;
+    }),
+    check(async () => {
+      const snap = await db.collection("liturgia_cache").doc(brazilDateKey()).get();
+      if (!snap.exists) throw new Error("Liturgia de hoje ainda não está guardada");
+      return "Liturgia de hoje guardada";
+    }),
+  ]);
+  const env = (name: string) => Boolean(process.env[name]?.trim());
+  res.json({
+    success: true,
+    health: {
+      firestore,
+      gemini: { ok: env("GEMINI_API_KEY"), detail: env("GEMINI_API_KEY") ? `Chave configurada · modelos: ${getTextModels().join(" → ")}` : "GEMINI_API_KEY não configurada" },
+      mercadoPago: {
+        ok: env("MERCADO_PAGO_ACCESS_TOKEN") && env("MERCADO_PAGO_WEBHOOK_SECRET") && env("APP_URL"),
+        detail: [
+          env("MERCADO_PAGO_ACCESS_TOKEN") ? "token ok" : "falta MERCADO_PAGO_ACCESS_TOKEN",
+          env("MERCADO_PAGO_WEBHOOK_SECRET") ? "webhook ok" : "falta MERCADO_PAGO_WEBHOOK_SECRET",
+          env("APP_URL") ? "APP_URL ok" : "falta APP_URL",
+        ].join(" · "),
+      },
+      cron: { ok: env("CRON_SECRET"), detail: env("CRON_SECRET") ? "CRON_SECRET configurado" : "falta CRON_SECRET (artigo diário e liturgia não rodam)" },
+      blogAutomation,
+      liturgy,
+    },
+  });
+});
+
+// Registro real: ações dos administradores, pagamentos e erros do webhook.
+app.get("/api/admin/logs", requireAdmin, async (req, res) => {
+  try {
+    const db = getAdminDb();
+    const [adminLogs, payments, webhookErrors] = await Promise.all([
+      db.collection("admin_logs").orderBy("createdAt", "desc").limit(40).get(),
+      db.collection("payments").orderBy("updatedAt", "desc").limit(30).get().catch(() => null),
+      db.collection("webhook_errors").orderBy("createdAt", "desc").limit(10).get().catch(() => null),
+    ]);
+    const describeAdmin = (data: any): string => {
+      switch (data.type) {
+        case "user_updated": return `Usuário ${data.targetUserUid} atualizado (créditos: ${data.changes?.credits ?? "—"}, plano: ${data.changes?.plan ?? "—"})`;
+        case "user_blocked": return `Usuário ${data.targetUserUid} bloqueado`;
+        case "user_unblocked": return `Usuário ${data.targetUserUid} desbloqueado`;
+        case "user_self_deleted": return `Usuário ${data.targetUserUid} excluiu a própria conta`;
+        case "blog_draft_created": return `Rascunho criado: ${data.articleTitle || data.articleId}`;
+        case "blog_status_changed": return `Artigo "${data.articleTitle || data.articleId}" → ${data.status}`;
+        case "blog_article_updated": return `Artigo editado: ${data.articleTitle || data.articleId}`;
+        case "blog_duplicates_consolidated": return `${data.archived || 0} artigo(s) duplicado(s) arquivado(s) com redirecionamento`;
+        default: return String(data.type || "ação");
+      }
+    };
+    const items = [
+      ...adminLogs.docs.map((doc) => ({ id: doc.id, kind: "admin", at: firestoreDateToIso(doc.data().createdAt), description: describeAdmin(doc.data()) })),
+      ...(payments?.docs || []).map((doc) => {
+        const data = doc.data();
+        return {
+          id: `payment-${doc.id}`,
+          kind: "payment",
+          at: firestoreDateToIso(data.creditedAt || data.updatedAt),
+          description: `Pagamento ${doc.id} · ${String(data.planId || "?").toUpperCase()} · R$ ${Number(data.amount || data.paidAmount || 0).toFixed(2)} · ${data.status}`,
+        };
+      }),
+      ...(webhookErrors?.docs || []).map((doc) => ({
+        id: `error-${doc.id}`,
+        kind: "error",
+        at: firestoreDateToIso(doc.data().createdAt),
+        description: `Erro no webhook (pagamento ${doc.data().paymentId || "?"}): ${String(doc.data().message || "").slice(0, 200)}`,
+      })),
+    ]
+      .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")))
+      .slice(0, 80);
+    res.json({ success: true, items });
+  } catch (error) {
+    console.error("Erro ao carregar logs administrativos:", error);
+    res.status(500).json({ error: "Não foi possível carregar os registros." });
+  }
+});
+
 // Retorna estatísticas reais para o dashboard administrativo.
 app.get("/api/admin/stats", requireAdmin, async (req, res) => {
   try {
     const db = getAdminDb();
 
-    const now = new Date();
-
-    const startOfMonth = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      1
-    );
-
-    const startOfToday = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate()
-    );
+    // "Hoje" e "este mês" no horário de Brasília (UTC-3), não no do servidor.
+    const [todayYear, todayMonth, todayDay] = brazilDateKey().split("-").map(Number);
+    const startOfToday = new Date(Date.UTC(todayYear, todayMonth - 1, todayDay, 3, 0, 0));
+    const startOfMonth = new Date(Date.UTC(todayYear, todayMonth - 1, 1, 3, 0, 0));
 
     const [
       usersSnapshot,
       paymentsSnapshot,
       approvedPaymentsSnapshot,
+      donationsSnapshot,
     ] = await Promise.all([
       db.collection("users").get(),
 
@@ -1958,6 +2225,8 @@ app.get("/api/admin/stats", requireAdmin, async (req, res) => {
         .collection("payments")
         .where("status", "==", "credited")
         .get(),
+
+      db.collection("donations").where("status", "==", "approved").get().catch(() => null),
     ]);
 
     let totalCredits = 0;
@@ -2000,11 +2269,39 @@ app.get("/api/admin/stats", requireAdmin, async (req, res) => {
     let totalRevenue = 0;
     let totalCreditsSold = 0;
 
+    // Faturamento dos últimos 6 meses (créditos + doações), mês a mês.
+    const monthKeys: string[] = [];
+    for (let back = 5; back >= 0; back--) {
+      const d = new Date(Date.UTC(todayYear, todayMonth - 1 - back, 1));
+      monthKeys.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+    }
+    const revenueByMonth = new Map(monthKeys.map((key) => [key, { sales: 0, donations: 0 }]));
+    const monthOf = (value: any): string | null => {
+      const date = typeof value?.toDate === "function" ? value.toDate() : null;
+      if (!date) return null;
+      const local = new Date(date.getTime() - 3 * 60 * 60 * 1000);
+      return `${local.getUTCFullYear()}-${String(local.getUTCMonth() + 1).padStart(2, "0")}`;
+    };
+
     approvedPaymentsSnapshot.docs.forEach((paymentDoc) => {
       const data = paymentDoc.data();
 
       totalRevenue += Number(data.amount || 0);
       totalCreditsSold += Number(data.credits || 0);
+      const bucket = revenueByMonth.get(monthOf(data.creditedAt) || "");
+      if (bucket) bucket.sales += Number(data.amount || 0);
+    });
+
+    let totalDonations = 0;
+    let monthlyDonations = 0;
+    donationsSnapshot?.docs.forEach((donationDoc) => {
+      const data = donationDoc.data();
+      const amount = Number(data.amount || 0);
+      totalDonations += amount;
+      const key = monthOf(data.approvedAt || data.updatedAt);
+      const bucket = revenueByMonth.get(key || "");
+      if (bucket) bucket.donations += amount;
+      if (key === monthKeys[monthKeys.length - 1]) monthlyDonations += amount;
     });
 
     res.json({
@@ -2018,6 +2315,9 @@ app.get("/api/admin/stats", requireAdmin, async (req, res) => {
         totalCreditsSold,
         monthlyRevenue,
         totalRevenue,
+        totalDonations,
+        monthlyDonations,
+        revenueByMonth: monthKeys.map((key) => ({ month: key, ...revenueByMonth.get(key)! })),
       },
     });
   } catch (error) {
@@ -2066,7 +2366,7 @@ app.post("/api/donations/create-preference", async (req, res) => {
       );
     }
 
-    const preference = new Preference(mercadoPagoClient);
+    const preference = new Preference(getMercadoPagoClient());
 
     const result = await preference.create({
       body: {
@@ -2169,7 +2469,7 @@ const requestedPlanId = rawPlanId.trim().toLowerCase();
         );
       }
 
-      const preference = new Preference(mercadoPagoClient);
+      const preference = new Preference(getMercadoPagoClient());
 
       const result = await preference.create({
         body: {
@@ -2293,7 +2593,7 @@ app.post(
       return;
     }
 
-    const paymentClient = new Payment(mercadoPagoClient);
+    const paymentClient = new Payment(getMercadoPagoClient());
 
     // Consulta diretamente o Mercado Pago.
     // Não confia somente nas informações recebidas pelo webhook.
@@ -2321,6 +2621,28 @@ app.post(
     const paymentRef = getAdminDb()
       .collection("payments")
       .doc(paymentIdString);
+
+    // Doações: registradas à parte (não liberam créditos) para aparecerem no painel.
+    if (String(metadata.type || "").toLowerCase() === "donation") {
+      await getAdminDb()
+        .collection("donations")
+        .doc(paymentIdString)
+        .set(
+          {
+            paymentId: paymentIdString,
+            status: String(paymentInfo.status || "unknown"),
+            amount: Number(paymentInfo.transaction_amount || 0),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            ...(paymentInfo.status === "approved"
+              ? { approvedAt: admin.firestore.FieldValue.serverTimestamp() }
+              : {}),
+          },
+          { merge: true }
+        );
+
+      res.status(200).json({ received: true, donation: true, status: paymentInfo.status });
+      return;
+    }
 
     if (paymentInfo.status !== "approved") {
       await paymentRef.set(
@@ -2463,6 +2785,8 @@ app.post(
           mercadoPagoStatus: paymentInfo.status,
           status: "credited",
           creditedAt:
+            admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt:
             admin.firestore.FieldValue.serverTimestamp(),
         },
         { merge: true }
@@ -3060,6 +3384,11 @@ app.post("/api/liturgia", async (req, res) => {
     res.status(400).json({ error: "A data informada não existe." });
     return;
   }
+  // Mesmo limite do Santo do Dia: evita custo com datas absurdas (ano 1000, 3000...).
+  if (!isSaintDateInRange(rawDate)) {
+    res.status(400).json({ error: "Escolha uma data de até 1 ano antes ou depois de hoje." });
+    return;
+  }
 
   try {
     const liturgy = await getLiturgyForDate(rawDate);
@@ -3208,9 +3537,8 @@ Gere um JSON puro e válido.`;
       error
     );
 
+    // A reserva não fica guardada: na próxima vez tenta de novo o guia completo.
     const fallbackData = getFallbackEstudo(topicStr);
-
-    apiCache.set(cacheKey, fallbackData);
     res.json(fallbackData);
   }
 });
@@ -3740,7 +4068,14 @@ app.patch(
         updates.publishedAt = null;
       }
 
+      // Voltar a publicar desfaz um redirecionamento antigo de duplicado.
+      if (status === "published") {
+        updates.redirectTo = admin.firestore.FieldValue.delete();
+        updates.archivedReason = admin.firestore.FieldValue.delete();
+      }
+
       await articleRef.update(updates);
+      publishedArticlesCache = null;
 
       const updatedArticleDoc =
         await articleRef.get();
@@ -4213,11 +4548,14 @@ app.get("/api/blog", async (req, res) => {
         );
       })
       .slice(0, 100)
-      .map(
-        ({ serializedArticle }) =>
-          serializedArticle
-      );
+      .map(({ serializedArticle }) => {
+        // A lista não precisa do texto completo (fica bem mais leve no celular).
+        if (req.query.full === "1") return serializedArticle;
+        const { content: _content, schemaMarkup: _schema, seoScore: _score, ...lite } = serializedArticle as Record<string, unknown>;
+        return lite;
+      });
 
+    res.set("Cache-Control", "public, max-age=0, s-maxage=300, stale-while-revalidate=600");
     res.json({
       success: true,
       articles,
@@ -4271,6 +4609,11 @@ app.get("/api/blog/:slug", async (req, res) => {
       .get();
 
     if (articleSnapshot.empty) {
+      const redirectTo = await findArticleRedirect(slug);
+      if (redirectTo) {
+        res.json({ success: true, redirectTo });
+        return;
+      }
       res.status(404).json({
         error:
           "Artigo não encontrado ou não publicado.",
@@ -4316,9 +4659,120 @@ app.get("/api/blog/:slug", async (req, res) => {
 
 
 
+/** Se o artigo foi unido a outro (duplicado), devolve o endereço do artigo principal. */
+async function findArticleRedirect(slug: string): Promise<string | null> {
+  try {
+    const snapshot = await getAdminDb().collection("blog_posts").where("slug", "==", slug).limit(1).get();
+    const data: any = snapshot.empty ? null : snapshot.docs[0].data();
+    const target = typeof data?.redirectTo === "string" ? data.redirectTo.trim() : "";
+    return target && target !== slug ? target : null;
+  } catch (error) {
+    console.error("[Blog] falha ao procurar redirecionamento:", error);
+    return null;
+  }
+}
+
+/** Lista leve dos artigos publicados, guardada por 10 minutos (página inicial, /blog e sitemap). */
+let publishedArticlesCache: { at: number; items: Array<{ slug: string; title: string; summary: string; category: string; imageUrl?: string; publishedMs: number; updatedMs: number }> } | null = null;
+
+async function getPublishedArticlesLite(): Promise<NonNullable<typeof publishedArticlesCache>["items"]> {
+  if (publishedArticlesCache && Date.now() - publishedArticlesCache.at < 10 * 60 * 1000) return publishedArticlesCache.items;
+  const snapshot = await getAdminDb().collection("blog_posts").where("status", "==", "published").get();
+  const items = snapshot.docs
+    .map((doc) => doc.data() as any)
+    .filter((a) => a.isPublished === true && typeof a.slug === "string" && a.slug.trim() && typeof a.title === "string")
+    .map((a) => {
+      const published = a.publishedAt?.toDate?.() || a.createdAt?.toDate?.() || null;
+      const updated = a.updatedAt?.toDate?.() || published;
+      return {
+        slug: a.slug.trim(),
+        title: a.title,
+        summary: typeof a.summary === "string" ? a.summary : "",
+        category: typeof a.category === "string" ? a.category : "",
+        imageUrl: typeof a.imageUrl === "string" && /^https:\/\//.test(a.imageUrl) ? a.imageUrl : undefined,
+        publishedMs: published ? published.getTime() : 0,
+        updatedMs: updated ? updated.getTime() : 0,
+      };
+    })
+    .sort((a, b) => b.publishedMs - a.publishedMs);
+  publishedArticlesCache = { at: Date.now(), items };
+  return items;
+}
+
+// Mostra (dryRun) ou une os artigos duplicados: os repetidos são arquivados e
+// passam a redirecionar (301) para o artigo principal — o Google junta a força
+// dos endereços em vez de punir conteúdo repetido.
+app.post("/api/admin/blog/consolidate-duplicates", requireAdmin, async (req, res) => {
+  try {
+    const dryRun = req.body?.dryRun !== false;
+    const db = getAdminDb();
+    const snapshot = await db.collection("blog_posts").where("status", "==", "published").get();
+    const articles = snapshot.docs
+      .map((doc) => ({ doc, data: doc.data() as any }))
+      .filter(({ data }) => data.isPublished === true && typeof data.slug === "string" && data.slug.trim())
+      .map(({ doc, data }) => ({
+        id: doc.id,
+        slug: data.slug.trim(),
+        title: String(data.title || ""),
+        automationTopicKey: typeof data.automationTopicKey === "string" ? data.automationTopicKey : "",
+        publishedMs: data.publishedAt?.toDate?.()?.getTime?.() || data.createdAt?.toDate?.()?.getTime?.() || 0,
+      }));
+    const groups = groupDuplicateArticles(articles);
+    const archivedCount = groups.reduce((total, g) => total + g.duplicates.length, 0);
+
+    if (!dryRun && archivedCount > 0) {
+      const now = admin.firestore.FieldValue.serverTimestamp();
+      const writes = groups.flatMap((g) => g.duplicates.map((d) => ({ id: d.id, redirectTo: g.keep.slug })));
+      for (let start = 0; start < writes.length; start += 400) {
+        const batch = db.batch();
+        for (const w of writes.slice(start, start + 400)) {
+          batch.update(db.collection("blog_posts").doc(w.id), {
+            status: "archived",
+            isPublished: false,
+            redirectTo: w.redirectTo,
+            archivedReason: "duplicate",
+            publishedAt: null,
+            updatedAt: now,
+            updatedBy: res.locals.adminUid,
+          });
+        }
+        await batch.commit();
+      }
+      // A data de atualização do artigo principal avisa o Google da mudança.
+      for (const g of groups) {
+        await db.collection("blog_posts").doc(g.keep.id).update({ updatedAt: now }).catch(() => undefined);
+      }
+      publishedArticlesCache = null;
+      await db.collection("admin_logs").add({
+        type: "blog_duplicates_consolidated",
+        adminUid: res.locals.adminUid,
+        archived: archivedCount,
+        groups: groups.length,
+        createdAt: now,
+      });
+    }
+
+    res.json({
+      success: true,
+      dryRun,
+      totalPublished: articles.length,
+      archivedCount,
+      groups: groups.map((g) => ({
+        keep: { id: g.keep.id, slug: g.keep.slug, title: g.keep.title },
+        duplicates: g.duplicates.map((d) => ({ id: d.id, slug: d.slug, title: d.title })),
+      })),
+    });
+  } catch (error) {
+    console.error("Erro ao unir artigos duplicados:", error);
+    res.status(500).json({ error: "Não foi possível analisar os artigos duplicados.", requestId: res.locals.requestId });
+  }
+});
+
 // 5. Blog Inteligente - Gerador de Artigos Otimizados para SEO
 
 type GeneratedBlogArticle = {
+  /** true quando a IA falhou e o texto é o modelo genérico de reserva. */
+  isFallback?: boolean;
   id: string;
   title: string;
   category: BlogCategory;
@@ -4575,23 +5029,6 @@ function calculateAutomaticTopicSimilarity(
   );
 }
 
-const BLOG_COVER_MAX_ATTEMPTS = 3;
-
-/** Pede composições diferentes das capas recentes; a cada nova tentativa, muda o enquadramento. */
-function buildCoverVarietyLines(recentCovers: string[], attempt: number): string[] {
-  const lines: string[] = [];
-  const recent = recentCovers.filter((c) => typeof c === "string" && c.trim()).slice(0, 12);
-  if (recent.length) {
-    lines.push(
-      "Esta capa precisa ser visualmente diferente das capas recentes do site (outra cena, outro enquadramento, outra paleta e outro símbolo principal). Capas recentes:",
-      ...recent.map((c) => `- ${c.replace(/\s+/g, " ").trim().slice(0, 160)}`)
-    );
-  }
-  const framings = ["", "Use um enquadramento aproximado (detalhe) em vez de cena aberta.", "Use uma cena aberta, com ambiente amplo e luz natural."];
-  if (attempt > 1 && framings[attempt - 1]) lines.push(framings[attempt - 1]);
-  return lines;
-}
-
 /** Temas visuais das últimas capas publicadas (para não repetir composição). */
 async function getRecentBlogCovers(limit = 12): Promise<string[]> {
   try {
@@ -4678,7 +5115,7 @@ Responda somente JSON: {"topic": "tema com a palavra-chave, até 120 caracteres"
   return null;
 }
 
-async function getAutomaticBlogTopic(): Promise<AutomaticBlogTopic> {
+async function getAutomaticBlogTopic(): Promise<AutomaticBlogTopic | null> {
   const articlesSnapshot = await getAdminDb()
     .collection("blog_posts")
     .limit(500)
@@ -4762,43 +5199,8 @@ async function getAutomaticBlogTopic(): Promise<AutomaticBlogTopic> {
     console.error("[Blog] não foi possível propor tema novo:", error);
   }
 
-  const topicLastPublication = new Map<string, number>();
-
-  for (const article of publishedArticles) {
-    if (!article.automationTopic) {
-      continue;
-    }
-
-    const topicKey = normalizeAutomaticBlogTopic(
-      article.automationTopic
-    );
-
-    const previousPublication =
-      topicLastPublication.get(topicKey) || 0;
-
-    if (article.createdAt > previousPublication) {
-      topicLastPublication.set(
-        topicKey,
-        article.createdAt
-      );
-    }
-  }
-
-  return [...AUTOMATIC_BLOG_TOPICS].sort(
-    (firstTopic, secondTopic) => {
-      const firstPublication =
-        topicLastPublication.get(
-          normalizeAutomaticBlogTopic(firstTopic.topic)
-        ) || 0;
-
-      const secondPublication =
-        topicLastPublication.get(
-          normalizeAutomaticBlogTopic(secondTopic.topic)
-        ) || 0;
-
-      return firstPublication - secondPublication;
-    }
-  )[0];
+  // Sem tema novo, não publica: repetir tema gera conteúdo duplicado e o Google pune.
+  return null;
 }
 
 
@@ -5151,13 +5553,15 @@ Retorne somente JSON válido com esta estrutura:
         articleDate
       );
 
+    normalizedFallback.isFallback = true;
+    // Texto genérico de reserva: nunca vai para o cache nem é publicado sozinho.
+    if (options?.bypassCache === true) return normalizedFallback;
+
     normalizedFallback.imageUrl =
       await generateAndStoreBlogCover(
         normalizedFallback,
         options?.recentCovers || []
-      );
-
-    apiCache.set(cacheKey, normalizedFallback);
+      ).catch(() => "");
 
     return normalizedFallback;
   }
@@ -5266,6 +5670,15 @@ app.get("/api/cron/blog-daily", async (req, res) => {
     const selectedTopic =
   await getAutomaticBlogTopic();
 
+    if (!selectedTopic) {
+      await automationLogRef.set(
+        { success: true, status: "skipped_no_new_topic", dateKey, updatedAt: admin.firestore.FieldValue.serverTimestamp() },
+        { merge: true }
+      );
+      res.status(200).json({ success: true, skipped: true, reason: "no_new_topic", dateKey });
+      return;
+    }
+
     const generatedArticle =
       await generateOptimizedBlogArticle(
         selectedTopic.topic,
@@ -5276,6 +5689,10 @@ app.get("/api/cron/blog-daily", async (req, res) => {
           recentCovers: await getRecentBlogCovers(),
         }
       );
+
+    if (generatedArticle.isFallback) {
+      throw new Error("A IA não conseguiu escrever o artigo hoje; o texto genérico de reserva não é publicado.");
+    }
 
     const duplicatedSlugSnapshot = await db
       .collection("blog_posts")
@@ -5375,6 +5792,8 @@ const publishedArticleData = {
       });
     });
 
+    publishedArticlesCache = null;
+
     const publishedArticleDoc =
       await articleRef.get();
 
@@ -5444,7 +5863,8 @@ const publishedArticleData = {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    // index: false → "/" passa pelo servidor e ganha título, dados estruturados e conteúdo.
+    app.use(express.static(distPath, { index: false, maxAge: "1h" }));
 
 
 
@@ -5515,7 +5935,12 @@ function buildFaqJsonLd(faq: unknown): Array<Record<string, unknown>> {
   return items.length ? [{ "@type": "FAQPage", mainEntity: items }] : [];
 }
 function renderPageHtml(meta: Parameters<typeof renderSeoHtml>[1]): string {
-  if (!indexHtmlTemplate) indexHtmlTemplate = fs.readFileSync(path.join(distPath, "index.html"), "utf8");
+  if (!indexHtmlTemplate) {
+    // Na Vercel o modelo fica em server-build/ (assim o CDN não entrega "/" cru, sem SEO).
+    const candidates = [path.join(process.cwd(), "server-build", "app.html"), path.join(distPath, "index.html")];
+    const found = candidates.find((file) => fs.existsSync(file));
+    indexHtmlTemplate = fs.readFileSync(found || candidates[1], "utf8");
+  }
   return renderSeoHtml(indexHtmlTemplate, meta);
 }
 
@@ -5524,9 +5949,79 @@ app.get("*", async (req, res, next) => {
     return next();
   }
 
+  // Arquivo que não existe (ex.: /imagem.png) não deve virar página do app.
+  if (/\.[a-z0-9]{2,5}$/i.test(req.path)) {
+    res.status(404).type("text/plain").send("Arquivo não encontrado.");
+    return;
+  }
+
   try {
     const path0 = req.path.replace(/\/+$/, "") || "/";
     const { tab, slug } = tabFromPath(path0);
+    // Páginas HTML: o CDN guarda por pouco tempo e atualiza em segundo plano.
+    res.set("Cache-Control", "public, max-age=0, s-maxage=300, stale-while-revalidate=3600");
+    const breadcrumbHome: SsrLink = { href: "/", title: "Início" };
+
+    const notFound = () => {
+      res.set("Cache-Control", "no-store");
+      res.status(404).send(renderPageHtml({
+        ...PAGE_META["/404"],
+        url: `${SITE_URL}${path0}`,
+        noindex: true,
+        bodyHtml: ssrShell({ heading: "Página não encontrada", intro: "O endereço acessado não existe. Veja as seções do Manual Católico:", breadcrumb: [breadcrumbHome] }),
+      }));
+    };
+
+    // Página de cada oração
+    if (tab === "oracoes" && slug) {
+      const prayer = TRADITIONAL_PRAYERS.find((p) => p.id === slug);
+      if (!prayer) return notFound();
+      const url = `${SITE_URL}${prayerHref(prayer.id)}`;
+      const description = `${prayer.title}: texto completo da oração católica${prayer.reflection ? ` — ${prayer.reflection}` : ""}`.slice(0, 300);
+      const others = TRADITIONAL_PRAYERS.filter((p) => p.id !== prayer.id && p.category === prayer.category)
+        .concat(TRADITIONAL_PRAYERS.filter((p) => p.id !== prayer.id && p.category !== prayer.category))
+        .slice(0, 8)
+        .map((p) => ({ href: prayerHref(p.id), title: p.title }));
+      res.send(renderPageHtml({
+        title: `${prayer.title} — Oração Católica Completa | Manual Católico`,
+        description,
+        url,
+        type: "article",
+        bodyHtml: ssrShell({
+          heading: prayer.title,
+          bodyHtml: prayerBodyHtml(prayer),
+          links: others,
+          linksTitle: "Outras orações",
+          breadcrumb: [breadcrumbHome, { href: "/oracoes", title: "Orações" }, { href: prayerHref(prayer.id), title: prayer.title }],
+        }),
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@graph": [
+            {
+              "@type": "Article",
+              headline: prayer.title,
+              alternativeHeadline: prayer.latinTitle,
+              description,
+              articleBody: prayer.text,
+              inLanguage: "pt-BR",
+              mainEntityOfPage: url,
+              author: { "@type": "Organization", name: SITE_NAME },
+              publisher: { "@type": "Organization", name: SITE_NAME, logo: { "@type": "ImageObject", url: `${SITE_URL}/images/icon-512.png` } },
+              image: [OG_IMAGE],
+            },
+            {
+              "@type": "BreadcrumbList",
+              itemListElement: [
+                { "@type": "ListItem", position: 1, name: "Início", item: `${SITE_URL}/` },
+                { "@type": "ListItem", position: 2, name: "Orações", item: `${SITE_URL}/oracoes` },
+                { "@type": "ListItem", position: 3, name: prayer.title, item: url },
+              ],
+            },
+          ],
+        },
+      }));
+      return;
+    }
 
     if (tab === "blog" && slug) {
       const snapshot = await getAdminDb()
@@ -5538,19 +6033,47 @@ app.get("*", async (req, res, next) => {
         .get();
       const article: any = snapshot.empty ? null : snapshot.docs[0].data();
       if (!article) {
-        res.status(404).send(renderPageHtml({ ...PAGE_META["/404"], url: `${SITE_URL}${path0}`, noindex: true }));
-        return;
+        // Duplicado unido a outro artigo: redirecionamento permanente.
+        const redirectTo = await findArticleRedirect(slug);
+        if (redirectTo) {
+          res.set("Cache-Control", "public, max-age=3600, s-maxage=86400");
+          res.redirect(301, articleHref(redirectTo));
+          return;
+        }
+        return notFound();
       }
       const url = `${SITE_URL}${ARTICLE_PREFIX}${encodeURIComponent(slug)}`;
       const description = String(article.metaDescription || article.summary || "").slice(0, 300);
-      const published = article.publishedAt?.toDate?.()?.toISOString?.() || article.date || undefined;
+      const published = article.publishedAt?.toDate?.()?.toISOString?.() || undefined;
+      const modified = article.updatedAt?.toDate?.()?.toISOString?.() || published;
       const image = typeof article.imageUrl === "string" && /^https:\/\//.test(article.imageUrl) ? article.imageUrl : OG_IMAGE;
+      let related: SsrLink[] = [];
+      try {
+        const all = await getPublishedArticlesLite();
+        related = all
+          .filter((a) => a.slug !== slug)
+          .sort((a, b) => Number(b.category === article.category) - Number(a.category === article.category) || b.publishedMs - a.publishedMs)
+          .slice(0, 6)
+          .map((a) => ({ href: articleHref(a.slug), title: a.title }));
+      } catch {
+        related = [];
+      }
       res.send(renderPageHtml({
         title: `${article.title} | ${SITE_NAME}`,
         description,
         url,
         image,
         type: "article",
+        publishedTime: published,
+        modifiedTime: modified,
+        bodyHtml: ssrShell({
+          heading: String(article.title || ""),
+          intro: String(article.summary || ""),
+          bodyHtml: articleBodyHtml(article),
+          links: related,
+          linksTitle: "Leia também",
+          breadcrumb: [breadcrumbHome, { href: "/blog", title: "Artigos" }, { href: articleHref(slug), title: String(article.title || "") }],
+        }),
         jsonLd: {
           "@context": "https://schema.org",
           "@graph": [
@@ -5560,10 +6083,12 @@ app.get("*", async (req, res, next) => {
               description,
               image: [image],
               datePublished: published,
-              dateModified: article.updatedAt?.toDate?.()?.toISOString?.() || published,
-              author: { "@type": "Person", name: article.author || "Irmão Teófilo" },
+              dateModified: modified,
+              author: { "@type": "Person", name: article.author || "Irmão Teófilo", url: `${SITE_URL}/chat` },
               publisher: { "@type": "Organization", name: SITE_NAME, logo: { "@type": "ImageObject", url: `${SITE_URL}/images/icon-512.png` } },
               mainEntityOfPage: url,
+              articleSection: article.category || undefined,
+              keywords: [article.primaryKeyword, ...(Array.isArray(article.secondaryKeywords) ? article.secondaryKeywords : [])].filter(Boolean).join(", ") || undefined,
               inLanguage: "pt-BR",
             },
             {
@@ -5583,18 +6108,45 @@ app.get("*", async (req, res, next) => {
 
     const meta = PAGE_META[path0];
     if (!meta || tab === "naoencontrado") {
-      res.status(404).send(renderPageHtml({ ...PAGE_META["/404"], url: `${SITE_URL}${path0}`, noindex: true }));
-      return;
+      return notFound();
     }
+
+    // Links internos que o Google segue a partir das páginas principais.
+    let links: SsrLink[] = [];
+    let linksTitle = "Veja também";
+    const prayerLinks = TRADITIONAL_PRAYERS.map((p) => ({ href: prayerHref(p.id), title: p.title, description: p.category }));
+    if (path0 === "/" || path0 === "/blog") {
+      try {
+        const all = await getPublishedArticlesLite();
+        links = all.slice(0, path0 === "/" ? 12 : 100).map((a) => ({ href: articleHref(a.slug), title: a.title, description: a.summary.slice(0, 160) }));
+        linksTitle = path0 === "/" ? "Artigos recentes" : "Todos os artigos";
+      } catch (error) {
+        console.error("[SEO] não foi possível listar artigos:", error);
+      }
+      if (path0 === "/") links = links.concat(prayerLinks.slice(0, 10));
+    } else if (path0 === "/oracoes") {
+      links = prayerLinks;
+      linksTitle = "Orações";
+    }
+
+    const pageName = meta.title.split(" | ")[0].split(" — ")[0];
     res.send(renderPageHtml({
       ...meta,
       url: `${SITE_URL}${path0 === "/" ? "/" : path0}`,
+      noindex: meta.noindex,
+      bodyHtml: ssrShell({
+        heading: path0 === "/" ? SITE_NAME : pageName,
+        intro: meta.description,
+        links,
+        linksTitle,
+        breadcrumb: path0 === "/" ? undefined : [breadcrumbHome, { href: path0, title: pageName }],
+      }),
       jsonLd: path0 === "/"
         ? {
             "@context": "https://schema.org",
             "@graph": [
-              { "@type": "WebSite", name: SITE_NAME, url: `${SITE_URL}/`, inLanguage: "pt-BR" },
-              { "@type": "Organization", name: SITE_NAME, url: `${SITE_URL}/`, logo: `${SITE_URL}/images/icon-512.png`, email: CONTACT_EMAIL },
+              { "@type": "WebSite", name: SITE_NAME, url: `${SITE_URL}/`, inLanguage: "pt-BR", publisher: { "@id": `${SITE_URL}/#organization` } },
+              { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: SITE_NAME, url: `${SITE_URL}/`, logo: `${SITE_URL}/images/icon-512.png`, email: CONTACT_EMAIL },
             ],
           }
         : {
@@ -5602,13 +6154,17 @@ app.get("*", async (req, res, next) => {
             "@type": "BreadcrumbList",
             itemListElement: [
               { "@type": "ListItem", position: 1, name: "Início", item: `${SITE_URL}/` },
-              { "@type": "ListItem", position: 2, name: meta.title.split(" | ")[0].split(" — ")[0], item: `${SITE_URL}${path0}` },
+              { "@type": "ListItem", position: 2, name: pageName, item: `${SITE_URL}${path0}` },
             ],
           },
     }));
   } catch (error) {
     console.error("[SEO] falha ao montar a página, enviando o app padrão:", error);
-    res.sendFile(path.join(distPath, "index.html"));
+    try {
+      res.send(renderPageHtml({ ...PAGE_META["/"], url: `${SITE_URL}/` }));
+    } catch {
+      res.status(500).send("Erro ao carregar a página.");
+    }
   }
 });
 

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   User,
   Heart,
@@ -9,11 +9,16 @@ import {
   Check,
   Bookmark,
   AlertCircle,
-  Loader2
+  Loader2,
+  Trash2,
+  ShieldAlert,
 } from "lucide-react";
+import { EmailAuthProvider, reauthenticateWithCredential, signOut } from "firebase/auth";
 import { TraditionalPrayer, UserLog } from "../types";
 import { auth } from "../firebase";
-import { Browser } from "@capacitor/browser";
+import { openCheckout } from "../site/checkout";
+import { PRAYER_PREFIX } from "../site/routes";
+import type { ToastKind } from "../site/Toasts";
 
 // Mesmo endereço do site (produção, Preview da Vercel e app Android, que abre o site).
 const API_URL = "";
@@ -21,38 +26,47 @@ const API_URL = "";
 interface UserProfileProps {
   isDarkMode: boolean;
   setIsDarkMode: (val: boolean) => void;
-
-  /**
-   * Compatibilidade temporária com o App antigo.
-   * O saldo principal deve vir de userProfile.credits (Firestore).
-   */
+  /** Compatibilidade com o App antigo (o saldo vem de userProfile.credits). */
   offers?: number;
-
-  /**
-   * Compatibilidade temporária com o App antigo.
-   * Não é mais utilizado para creditar saldo no navegador.
-   */
   onBuyOffers?: (qty: number, cost: number) => void;
-
   favorites: TraditionalPrayer[];
   onRemoveFavorite: (id: string) => void;
   userLogs: UserLog[];
   isPremium: boolean;
   userProfile: any;
   onNavigateToTab: (tab: string, arg?: any) => void;
-
-  /**
-   * Compatibilidade temporária com o App antigo.
-   * Os valores oficiais agora estão definidos pelos planos do backend.
-   */
-  config?: {
-    package50Price: number;
-    package100Price: number;
-    package200Price: number;
-  };
+  config?: unknown;
+  onNotify?: (kind: ToastKind, title: string, message?: string) => void;
+  onProfileRefresh?: () => void | Promise<void>;
 }
 
 type CheckoutPlan = "prata" | "ouro" | "diamante";
+
+interface PlanInfo {
+  id: CheckoutPlan;
+  price: number;
+  credits: number;
+  questions: number;
+}
+
+// Usado só até a lista oficial chegar do servidor (mesmos valores do checkout).
+const DEFAULT_PLANS: PlanInfo[] = [
+  { id: "prata", price: 49, credits: 50, questions: 10 },
+  { id: "ouro", price: 120, credits: 100, questions: 20 },
+  { id: "diamante", price: 200, credits: 200, questions: 40 },
+];
+
+const PLAN_NAMES: Record<CheckoutPlan, string> = { prata: "Prata", ouro: "Ouro", diamante: "Diamante" };
+
+interface ActivityItem {
+  id: string;
+  type: string;
+  description: string;
+  amount: number | null;
+  createdAt: string | null;
+}
+
+const money = (value: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 
 export default function UserProfile({
   isDarkMode,
@@ -60,23 +74,111 @@ export default function UserProfile({
   offers = 0,
   favorites,
   onRemoveFavorite,
-  userLogs,
   isPremium,
-  userProfile
+  userProfile,
+  onNavigateToTab,
+  onNotify,
+  onProfileRefresh,
 }: UserProfileProps) {
   const [checkoutLoading, setCheckoutLoading] =
     useState<CheckoutPlan | null>(null);
   const [checkoutError, setCheckoutError] = useState("");
+  const [plans, setPlans] = useState<PlanInfo[]>(DEFAULT_PLANS);
+  const [freeCredits, setFreeCredits] = useState(15);
+  const [creditsPerQuestion, setCreditsPerQuestion] = useState(5);
+  const [activity, setActivity] = useState<ActivityItem[]>([]);
+  const [activityLoading, setActivityLoading] = useState(true);
+  const [activityError, setActivityError] = useState("");
+  const [showDelete, setShowDelete] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const credits =
     typeof userProfile?.credits === "number"
       ? userProfile.credits
       : offers;
 
-  
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${API_URL}/api/plans`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (cancelled || !data || !Array.isArray(data.plans)) return;
+        const valid = data.plans.filter((p: any) => p && (p.id === "prata" || p.id === "ouro" || p.id === "diamante") && Number.isFinite(p.price) && Number.isFinite(p.credits));
+        if (valid.length) setPlans(valid);
+        if (Number.isFinite(data.freeCredits)) setFreeCredits(data.freeCredits);
+        if (Number.isFinite(data.creditsPerQuestion)) setCreditsPerQuestion(data.creditsPerQuestion);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
+  const loadActivity = async () => {
+    setActivityLoading(true);
+    setActivityError("");
+    try {
+      const currentUser = auth.currentUser;
+      if (!currentUser) throw new Error("Entre na sua conta para ver o histórico.");
+      const token = await currentUser.getIdToken();
+      const response = await fetch(`${API_URL}/api/users/me/activity`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || "Não foi possível carregar o histórico.");
+      setActivity(Array.isArray(data?.items) ? data.items : []);
+    } catch (error) {
+      setActivityError(error instanceof Error ? error.message : "Não foi possível carregar o histórico.");
+    } finally {
+      setActivityLoading(false);
+    }
+  };
 
+  useEffect(() => {
+    void loadActivity();
+    // recarrega quando o saldo muda (nova pergunta ou compra)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userProfile?.credits]);
 
+  const handleDeleteAccount = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setDeleteError("");
+    const currentUser = auth.currentUser;
+    if (!currentUser?.email) {
+      setDeleteError("Entre novamente na sua conta.");
+      return;
+    }
+    if (deleteConfirmText.trim().toUpperCase() !== "EXCLUIR") {
+      setDeleteError('Digite EXCLUIR para confirmar.');
+      return;
+    }
+    setDeleting(true);
+    try {
+      // Confirma a senha (exigência de segurança para excluir a conta).
+      await reauthenticateWithCredential(currentUser, EmailAuthProvider.credential(currentUser.email, deletePassword));
+      const token = await currentUser.getIdToken(true);
+      const response = await fetch(`${API_URL}/api/users/me`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || "Não foi possível excluir a conta.");
+      await signOut(auth).catch(() => undefined);
+      onNotify?.("success", "Conta excluída", "Seus dados foram apagados. Que Deus te abençoe!");
+      onNavigateToTab("home");
+    } catch (error: any) {
+      const code = error?.code as string | undefined;
+      setDeleteError(
+        code === "auth/invalid-credential" || code === "auth/wrong-password"
+          ? "Senha incorreta."
+          : code === "auth/too-many-requests"
+            ? "Muitas tentativas. Aguarde alguns minutos."
+            : error instanceof Error
+              ? error.message
+              : "Não foi possível excluir a conta."
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
 
 const startCheckout = async (plan: CheckoutPlan) => {
   if (checkoutLoading) {
@@ -127,11 +229,7 @@ const startCheckout = async (plan: CheckoutPlan) => {
       );
     }
 
-    const checkoutUrl =
-      data?.checkoutUrl ||
-      data?.init_point ||
-      data?.initPoint ||
-      data?.url;
+    const checkoutUrl = data?.checkoutUrl;
 
     if (
       typeof checkoutUrl !== "string" ||
@@ -142,12 +240,10 @@ const startCheckout = async (plan: CheckoutPlan) => {
       );
     }
 
-    await Browser.open({
-      url: checkoutUrl.trim(),
-      presentationStyle: "fullscreen",
-    });
+    await openCheckout(checkoutUrl);
 
     setCheckoutLoading(null);
+    void onProfileRefresh?.();
   } catch (error: unknown) {
     console.error(
       "Erro ao iniciar checkout do Mercado Pago:",
@@ -164,12 +260,7 @@ const startCheckout = async (plan: CheckoutPlan) => {
   }
 };
 
-
-
-
-
-
-
+  const cheapestPerCredit = Math.min(...plans.map((p) => p.price / p.credits));
   return (
     <div
       className="max-w-4xl mx-auto space-y-8 animate-fade-in"
@@ -200,12 +291,12 @@ const startCheckout = async (plan: CheckoutPlan) => {
 
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="font-serif text-xl font-bold text-nature-heading">
+              <h1 className="font-serif text-xl font-bold text-nature-heading">
                 {userProfile?.displayName || "Devoto Fiel Católico"}
-              </h2>
+              </h1>
 
               <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-nature-primary text-white">
-                {userProfile?.role || "Membro Ordinário"}
+                {userProfile?.role === "admin" ? "Administrador" : "Membro"}
               </span>
             </div>
 
@@ -236,7 +327,7 @@ const startCheckout = async (plan: CheckoutPlan) => {
           </span>
 
           <p className="text-[9px] text-nature-secondary italic leading-none max-w-[160px]">
-            Cada pergunta ao Irmão Teófilo consome 5 créditos.
+            Cada pergunta ao Irmão Teófilo consome {creditsPerQuestion} créditos.
           </p>
         </div>
       </section>
@@ -263,201 +354,55 @@ const startCheckout = async (plan: CheckoutPlan) => {
        <div
   className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-4"
   id="credit-plans"
->     
-
-
+>
               {/* Free */}
               <div className="border border-nature-border rounded-2xl p-5 text-center flex flex-col justify-between min-h-56 gap-3 bg-nature-bg/30 dark:bg-stone-850/30">
                 <div>
-                  <span className="text-[9px] font-bold text-nature-muted uppercase">
-                    Inicial
-                  </span>
-
-                  <h4 className="font-serif text-2xl font-black text-nature-heading mt-1">
-                    Free
-                  </h4>
-
-                  <span className="text-[10px] font-bold text-nature-secondary uppercase tracking-widest">
-                    15 créditos
-                  </span>
-
-                  <p className="text-[10px] text-nature-muted mt-2 leading-tight">
-                    Liberado gratuitamente no cadastro.
-                  </p>
+                  <span className="text-[9px] font-bold text-nature-muted uppercase">Inicial</span>
+                  <h4 className="font-serif text-2xl font-black text-nature-heading mt-1">Grátis</h4>
+                  <span className="text-[10px] font-bold text-nature-secondary uppercase tracking-widest">{freeCredits} créditos</span>
+                  <p className="text-[10px] text-nature-muted mt-2 leading-tight">Liberado no cadastro com e-mail confirmado.</p>
                 </div>
-
-                <div>
-                  <span className="text-lg font-serif font-bold text-nature-primary block mb-3">
-                    Grátis
-                  </span>
-
-                  <button
-                    type="button"
-                    disabled
-                    className="w-full py-2 px-3 bg-stone-200 dark:bg-stone-800 text-nature-muted text-xs font-bold rounded-xl cursor-not-allowed"
-                  >
-                    Plano inicial
-                  </button>
-                </div>
+                <button type="button" disabled className="w-full py-2 px-3 bg-stone-200 dark:bg-stone-800 text-nature-muted text-xs font-bold rounded-xl cursor-not-allowed">
+                  Plano inicial
+                </button>
               </div>
 
-              {/* Prata */}
-              <div className="border-2 border-amber-500/80 rounded-2xl p-5 hover:shadow-xs transition-all text-center flex flex-col justify-between min-h-56 gap-3 bg-amber-50/20 dark:bg-amber-950/5 relative">
-                <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-amber-500 text-white text-[8px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
-                  Recomendado
-                </span>
-
-                <div>
-                  <span className="text-[9px] font-bold text-amber-700 dark:text-amber-400 uppercase">
-                    Plano
-                  </span>
-
-                  <h4 className="font-serif text-2xl font-black text-nature-heading mt-1">
-                    Prata
-                  </h4>
-
-                  <span className="text-[10px] font-bold text-nature-secondary uppercase tracking-widest">
-                    50 créditos
-                  </span>
-
-                  <p className="text-[10px] text-nature-muted mt-2 leading-tight">
-                    Equivale a até 10 perguntas.
-                  </p>
-                </div>
-
-                <div>
-                  <span className="text-lg font-serif font-bold text-nature-primary block mb-3">
-                    R$ 49,00
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={() => startCheckout("prata")}
-                    disabled={checkoutLoading !== null}
-                    className="w-full py-2 px-3 bg-nature-primary hover:bg-nature-heading disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
+              {plans.map((plan) => {
+                const best = Math.abs(plan.price / plan.credits - cheapestPerCredit) < 0.0001;
+                return (
+                  <div
+                    key={plan.id}
+                    className={`mc-shine rounded-2xl p-5 transition-all text-center flex flex-col justify-between min-h-56 gap-3 relative ${best ? "border-2 border-amber-500/80 bg-amber-50/20" : "border border-nature-border bg-nature-bg/30"}`}
                   >
-                    {checkoutLoading === "prata" && (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    {best && (
+                      <span className="mc-badge-glow absolute -top-2.5 left-1/2 -translate-x-1/2 bg-amber-500 text-white text-[8px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
+                        Melhor preço por crédito
+                      </span>
                     )}
-
-                    {checkoutLoading === "prata"
-                      ? "Abrindo checkout..."
-                      : "Comprar"}
-                  </button>
-                </div>
-              </div>
-
-              
-
-
-{/* Ouro */}
-<div className="border border-nature-border rounded-2xl p-5 hover:border-nature-primary hover:shadow-xs transition-all text-center flex flex-col justify-between min-h-56 gap-3 bg-nature-bg/30 dark:bg-stone-850/30">
-  <div>
-    <span className="text-[9px] font-bold text-nature-muted uppercase">
-      Plano
-    </span>
-
-    <h4 className="font-serif text-2xl font-black text-nature-heading mt-1">
-      Ouro
-    </h4>
-
-    <span className="text-[10px] font-bold text-nature-secondary uppercase tracking-widest">
-      100 créditos
-    </span>
-
-    <p className="text-[10px] text-nature-muted mt-2 leading-tight">
-      Equivale a até 20 perguntas.
-    </p>
-  </div>
-
-  <div>
-    <span className="text-lg font-serif font-bold text-nature-primary block mb-3">
-      R$ 120,00
-    </span>
-
-    <button
-      type="button"
-      onClick={() => startCheckout("ouro")}
-      disabled={checkoutLoading !== null}
-      className="w-full py-2 px-3 bg-nature-primary hover:bg-nature-heading disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
-    >
-      {checkoutLoading === "ouro" && (
-        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-      )}
-
-      {checkoutLoading === "ouro"
-        ? "Abrindo checkout..."
-        : "Comprar"}
-    </button>
-  </div>
-</div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-{/* Diamante */}
-<div className="border border-nature-border rounded-2xl p-5 hover:border-nature-primary hover:shadow-xs transition-all text-center flex flex-col justify-between min-h-56 gap-3 bg-nature-bg/30 dark:bg-stone-850/30">
-  <div>
-    <span className="text-[9px] font-bold text-nature-muted uppercase">
-      Plano
-    </span>
-
-    <h4 className="font-serif text-2xl font-black text-nature-heading mt-1">
-      Diamante
-    </h4>
-
-    <span className="text-[10px] font-bold text-nature-secondary uppercase tracking-widest">
-      200 créditos
-    </span>
-
-    <p className="text-[10px] text-nature-muted mt-2 leading-tight">
-      Equivale a até 40 perguntas.
-    </p>
-  </div>
-
-  <div>
-    <span className="text-lg font-serif font-bold text-nature-primary block mb-3">
-      R$ 200,00
-    </span>
-
-    <button
-      type="button"
-      onClick={() => startCheckout("diamante")}
-      disabled={checkoutLoading !== null}
-      className="w-full py-2 px-3 bg-nature-primary hover:bg-nature-heading disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
-    >
-      {checkoutLoading === "diamante" && (
-        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-      )}
-
-      {checkoutLoading === "diamante"
-        ? "Abrindo checkout..."
-        : "Comprar"}
-    </button>
-  </div>
-</div>
-
-
-
-
-
-
-
-
-
-
-
-
-
+                    <div>
+                      <span className="text-[9px] font-bold text-amber-700 uppercase">Plano</span>
+                      <h4 className="font-serif text-2xl font-black text-nature-heading mt-1">{PLAN_NAMES[plan.id]}</h4>
+                      <span className="text-[10px] font-bold text-nature-secondary uppercase tracking-widest">{plan.credits} créditos</span>
+                      <p className="text-[10px] text-nature-muted mt-2 leading-tight">
+                        Até {plan.questions ?? Math.floor(plan.credits / creditsPerQuestion)} perguntas · {money(plan.price / plan.credits)} por crédito
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-lg font-serif font-bold text-nature-primary block mb-3">{money(plan.price)}</span>
+                      <button
+                        type="button"
+                        onClick={() => startCheckout(plan.id)}
+                        disabled={checkoutLoading !== null}
+                        className="mc-cta w-full py-2 px-3 bg-nature-primary hover:bg-nature-heading disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
+                      >
+                        {checkoutLoading === plan.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        {checkoutLoading === plan.id ? "Abrindo checkout..." : "Comprar"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             {checkoutError && (
@@ -472,8 +417,8 @@ const startCheckout = async (plan: CheckoutPlan) => {
 
             <p className="text-[10px] text-nature-secondary text-center leading-relaxed">
               O pagamento é processado pelo checkout oficial do{" "}
-              <strong>Mercado Pago</strong>. Os créditos são adicionados ao
-              Firestore somente após a confirmação recebida pelo webhook.
+              <strong>Mercado Pago</strong>. Os créditos entram no
+              seu saldo automaticamente assim que o Mercado Pago confirma (Pix costuma ser imediato).
             </p>
           </div>
         </div>
@@ -550,7 +495,17 @@ const startCheckout = async (plan: CheckoutPlan) => {
                   </span>
 
                   <h4 className="font-serif text-sm font-bold text-nature-heading">
-                    {fav.title}
+                    <a
+                      href={`${PRAYER_PREFIX}${encodeURIComponent(fav.id)}`}
+                      onClick={(event) => {
+                        if (event.metaKey || event.ctrlKey) return;
+                        event.preventDefault();
+                        onNavigateToTab("oracoes", fav.id);
+                      }}
+                      className="hover:underline"
+                    >
+                      {fav.title}
+                    </a>
                   </h4>
 
                   <p className="text-xs text-nature-secondary line-clamp-2 mt-1 italic">
@@ -574,8 +529,8 @@ const startCheckout = async (plan: CheckoutPlan) => {
             <Bookmark className="w-8 h-8 text-nature-muted mx-auto mb-2" />
 
             <p className="text-xs text-nature-secondary italic">
-              Você ainda não salvou nenhuma oração ou devocionário. Toque no
-              coração ao lado de qualquer oração para guardá-la.
+              Você ainda não salvou nenhuma oração. Abra uma oração no
+              Devocionário e toque em “Favoritar” para guardá-la aqui.
             </p>
           </div>
         )}
@@ -591,45 +546,74 @@ const startCheckout = async (plan: CheckoutPlan) => {
           Histórico de Transações e Atividades
         </h3>
 
-        {userLogs.length > 0 ? (
-          <div
-            className="divide-y divide-nature-border/40"
-            id="activity-log"
-          >
-            {userLogs.slice(0, 5).map((log) => (
-              <div
-                key={log.id}
-                className="py-3 flex justify-between items-center text-xs gap-4"
-              >
-                <div>
-                  <span className="text-[10px] text-nature-muted block">
-                    {log.timestamp}
-                  </span>
-
-                  <span className="font-medium text-nature-heading">
-                    {log.description}
-                  </span>
+        {activityLoading ? (
+          <div className="space-y-2">{[0, 1, 2].map((n) => <div key={n} className="mc-skeleton h-10 rounded-xl" />)}</div>
+        ) : activityError ? (
+          <p className="text-xs text-red-700 text-center py-4">
+            {activityError}{" "}
+            <button type="button" className="underline font-bold" onClick={() => void loadActivity()}>Tentar novamente</button>
+          </p>
+        ) : activity.length > 0 ? (
+          <div className="divide-y divide-nature-border/40" id="activity-log">
+            {activity.map((log) => {
+              const positive = log.type === "compra_ofertas" || log.type === "estorno_ia";
+              return (
+                <div key={log.id} className="py-3 flex justify-between items-center text-xs gap-4">
+                  <div>
+                    <span className="text-[10px] text-nature-muted block">
+                      {log.createdAt ? new Date(log.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }) : ""}
+                    </span>
+                    <span className="font-medium text-nature-heading">{log.description}</span>
+                  </div>
+                  {typeof log.amount === "number" && (
+                    <span className={`font-mono font-bold ${positive ? "text-emerald-600" : "text-red-600"}`}>
+                      {positive ? "+" : "-"}{log.amount} créditos
+                    </span>
+                  )}
                 </div>
-
-                {log.amount && (
-                  <span
-                    className={`font-mono font-bold ${
-                      log.type === "pergunta_ia"
-                        ? "text-red-600"
-                        : "text-emerald-600"
-                    }`}
-                  >
-                    {log.type === "pergunta_ia" ? "-" : "+"}
-                    {log.amount} Créditos
-                  </span>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <p className="text-xs text-nature-secondary italic text-center py-6">
-            Nenhuma atividade registrada ainda nesta sessão.
+            Nenhuma atividade ainda. Faça sua primeira pergunta ao Irmão Teófilo!
           </p>
+        )}
+      </section>
+
+      {/* Exclusão da conta (LGPD) */}
+      <section className="border border-red-300/40 rounded-3xl p-6 space-y-3" id="delete-account-section">
+        <h3 className="font-serif text-base font-bold text-nature-heading flex items-center gap-2">
+          <ShieldAlert className="w-5 h-5 text-red-600" /> Privacidade e conta
+        </h3>
+        <p className="text-xs text-nature-secondary leading-relaxed">
+          Você pode excluir sua conta a qualquer momento. Apagamos seu perfil, saldo de créditos e histórico.
+          Comprovantes de pagamento são guardados apenas pelo prazo exigido pela lei fiscal. Créditos não usados não são reembolsados.
+        </p>
+        {!showDelete ? (
+          <button type="button" onClick={() => setShowDelete(true)} className="flex items-center gap-2 px-4 py-2 rounded-xl border border-red-300 text-red-700 text-xs font-bold hover:bg-red-50">
+            <Trash2 className="w-4 h-4" /> Excluir minha conta
+          </button>
+        ) : (
+          <form onSubmit={handleDeleteAccount} className="space-y-3 max-w-sm">
+            <label className="block text-xs font-semibold text-nature-secondary">
+              Sua senha
+              <input type="password" required autoComplete="current-password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} className="mt-1 w-full rounded-xl border border-nature-border bg-transparent px-3 py-2 text-sm" />
+            </label>
+            <label className="block text-xs font-semibold text-nature-secondary">
+              Digite EXCLUIR para confirmar
+              <input type="text" required value={deleteConfirmText} onChange={(e) => setDeleteConfirmText(e.target.value)} className="mt-1 w-full rounded-xl border border-nature-border bg-transparent px-3 py-2 text-sm" />
+            </label>
+            {deleteError && <p role="alert" className="text-xs font-semibold text-red-700">{deleteError}</p>}
+            <div className="flex gap-2">
+              <button type="submit" disabled={deleting} className="flex items-center gap-2 px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold disabled:opacity-60">
+                {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />} Excluir definitivamente
+              </button>
+              <button type="button" onClick={() => { setShowDelete(false); setDeleteError(""); }} className="px-4 py-2 rounded-xl border text-xs font-bold">
+                Cancelar
+              </button>
+            </div>
+          </form>
         )}
       </section>
     </div>

@@ -102,11 +102,24 @@ export const SITEMAP_PAGES: Array<{ path: string; changefreq: string; priority: 
 ];
 
 export const ARTICLE_PREFIX = "/artigos/";
+/** Cada oração tem página própria: /oracoes/pai-nosso, /oracoes/salve-rainha... */
+export const PRAYER_PREFIX = "/oracoes/";
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
 
 export function tabFromPath(pathname: string): { tab: string; slug: string } {
   const path = (pathname || "/").replace(/\/+$/, "") || "/";
   if (path.startsWith(ARTICLE_PREFIX)) {
-    return { tab: "blog", slug: decodeURIComponent(path.slice(ARTICLE_PREFIX.length)).trim() };
+    return { tab: "blog", slug: safeDecode(path.slice(ARTICLE_PREFIX.length)).trim() };
+  }
+  if (path.startsWith(PRAYER_PREFIX)) {
+    return { tab: "oracoes", slug: safeDecode(path.slice(PRAYER_PREFIX.length)).trim() };
   }
   const entry = Object.entries(TAB_ROUTES).find(([, route]) => route === path);
   return { tab: entry ? entry[0] : "naoencontrado", slug: "" };

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { LogIn, Lock } from "lucide-react";
 import { SITE_NAME } from "./routes";
 
 const CONSENT_KEY = "mc-cookie-consent-v1";
@@ -59,8 +60,29 @@ export function SiteFooter({ isDarkMode, onNavigate }: { isDarkMode: boolean; on
         {link("cookies", "Cookies", "/cookies")}
         {link("contato", "Contato", "/contato")}
         {link("blog", "Artigos", "/blog")}
+        {link("oracoes", "Orações", "/oracoes")}
+        {link("liturgia", "Liturgia", "/liturgia")}
       </nav>
       <p>© {new Date().getFullYear()} {SITE_NAME}. Feito com fé e dedicação.</p>
     </footer>
+  );
+}
+
+
+/** Aviso amigável para áreas que exigem conta (perfil, painel). */
+export function SignInRequired({ title, text, onLogin }: { title: string; text: string; onLogin?: () => void }) {
+  return (
+    <section className="mc-enter max-w-xl mx-auto mt-6 rounded-3xl border border-nature-border bg-white p-8 text-center shadow-xs">
+      <div className="mc-halo mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full">
+        <Lock className="h-7 w-7 text-nature-primary" />
+      </div>
+      <h1 className="font-serif text-2xl font-bold text-nature-heading">{title}</h1>
+      <p className="mt-2 text-sm leading-relaxed text-nature-secondary">{text}</p>
+      {onLogin && (
+        <button type="button" onClick={onLogin} className="mc-cta mt-6 inline-flex items-center gap-2 rounded-xl bg-nature-primary px-6 py-3 text-sm font-bold">
+          <LogIn className="h-4 w-4" /> Entrar ou criar conta grátis
+        </button>
+      )}
+    </section>
   );
 }

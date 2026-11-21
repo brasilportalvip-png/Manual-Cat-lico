@@ -107,8 +107,10 @@ test("data de 'hoje' segue o horário de Brasília", () => {
 test("gerar artigo exige administrador (e o painel envia o login)", () => {
   assert.match(read("server.ts"), /app\.post\("\/api\/generate-article", requireAdmin,/);
   const admin = read("src/components/AdminPanel.tsx");
-  const call = admin.slice(admin.indexOf("/api/generate-article"), admin.indexOf("/api/generate-article") + 300);
-  assert.match(call, /Authorization: `Bearer \$\{token\}`/);
+  // Todas as chamadas do painel passam por adminFetch, que envia o login.
+  assert.match(admin, /adminFetch<any>\("\/api\/generate-article"/);
+  const helper = admin.slice(admin.indexOf("async function adminFetch"), admin.indexOf("async function adminFetch") + 600);
+  assert.match(helper, /Authorization: `Bearer \$\{token\}`/);
 });
 
 test("liturgia nunca mais é gerada pela IA e o chat consulta a Busca do Google", () => {
@@ -357,4 +359,105 @@ test("Santo do Dia: vem da liturgia oficial, fica guardado no banco e só aceita
   assert.match(server, /if \(!isSaintDateInRange\(dateKey\)\)/);
   const profile = fs.readFileSync(new URL("../src/components/UserProfile.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(profile, /Lingua Latina|English \(United States\)|setLanguage/);
+});
+
+// ---------------------------------------------------------------- Auditoria completa (21/11/2026)
+test("SEO: cada oração tem página própria e entra no sitemap", async () => {
+  const { tabFromPath: route } = await import("../src/site/routes");
+  assert.deepEqual(route("/oracoes/pai-nosso"), { tab: "oracoes", slug: "pai-nosso" });
+  assert.equal(route("/oracoes").tab, "oracoes");
+  assert.deepEqual(route("/artigos/%E0%A4%A"), { tab: "blog", slug: "%E0%A4%A" }, "endereço malformado não derruba o app");
+  const { TRADITIONAL_PRAYERS } = await import("../src/data/prayers");
+  assert.ok(TRADITIONAL_PRAYERS.length >= 20);
+  const ids = TRADITIONAL_PRAYERS.map((p: any) => p.id);
+  assert.equal(new Set(ids).size, ids.length, "ids de oração únicos");
+  for (const id of ids) assert.match(id, /^[a-z0-9-]+$/);
+  const server = read("server.ts");
+  assert.match(server, /for \(const prayer of TRADITIONAL_PRAYERS\)/);
+});
+
+test("SEO: conteúdo pronto no HTML é escapado e o $ do texto não quebra a página", async () => {
+  const { markdownToSafeHtml, ssrShell, prayerBodyHtml } = await import("../lib/ssrContent");
+  const html = markdownToSafeHtml("## Título\n\nTexto **forte** <script>alert(1)</script>\n\n- um\n- dois\n\n> citação");
+  assert.match(html, /<h2>Título<\/h2>/);
+  assert.match(html, /<strong>forte<\/strong>/);
+  assert.match(html, /<ul>\n<li>um<\/li>\n<li>dois<\/li>\n<\/ul>/);
+  assert.ok(!html.includes("<script>"), "nada do banco vira HTML");
+  assert.match(html, /<blockquote>citação<\/blockquote>/);
+  assert.match(markdownToSafeHtml("# Só um H1"), /<h2>/, "dentro do texto o maior título é H2");
+  const page = renderSeoHtml(read("index.html"), {
+    title: "Teste $& $1",
+    description: "d",
+    url: "https://x/y",
+    bodyHtml: ssrShell({ heading: "Pai $& Nosso", bodyHtml: prayerBodyHtml({ text: "Linha 1\nLinha 2" }) }),
+  });
+  assert.match(page, /<title>Teste \$&amp; \$1<\/title>/);
+  assert.match(page, /<div id="root"><div class="mc-ssr">/);
+  assert.match(page, /<h1>Pai \$&amp; Nosso<\/h1>/);
+  assert.match(page, /Linha 1<br>Linha 2/);
+  assert.match(page, /href="\/privacidade"/, "rodapé com páginas legais");
+});
+
+test("Blog: artigos repetidos são agrupados e fica o endereço sem data", async () => {
+  const { groupDuplicateArticles } = await import("../lib/blogDuplicates");
+  const groups = groupDuplicateArticles([
+    { id: "1", slug: "como-rezar-o-santo-terco-todos-os-dias-2026-09-24", title: "Como Rezar o Santo Terço Todos os Dias", automationTopicKey: "terco", publishedMs: 2 },
+    { id: "2", slug: "como-rezar-o-santo-terco-todos-os-dias", title: "Como Rezar o Santo Terço Todos os Dias", automationTopicKey: "terco", publishedMs: 1 },
+    { id: "3", slug: "quem-foi-santa-teresinha", title: "Quem foi Santa Teresinha do Menino Jesus", automationTopicKey: "", publishedMs: 1 },
+    { id: "4", slug: "quem-foi-santo-agostinho", title: "Quem foi Santo Agostinho", automationTopicKey: "", publishedMs: 1 },
+    { id: "5", slug: "santo-terco-guia", title: "Santo Terço: como rezar todos os dias", automationTopicKey: "", publishedMs: 3 },
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].keep.id, "2");
+  assert.deepEqual(groups[0].duplicates.map((d: any) => d.id).sort(), ["1", "5"]);
+  const server = read("server.ts");
+  assert.match(server, /res\.redirect\(301, articleHref\(redirectTo\)\)/, "endereço antigo redireciona com 301");
+  assert.match(server, /Sem tema novo, não publica/);
+  assert.match(server, /if \(generatedArticle\.isFallback\)/, "texto genérico de reserva nunca é publicado sozinho");
+});
+
+test("Conteúdo público aberto: login só no chat/perfil/painel, com fechar e 'esqueci minha senha'", () => {
+  const app = read("src/App.tsx");
+  assert.doesNotMatch(app, /setShowAuthModal\(!userCanEnter\)/, "não força cadastro para ler o site");
+  assert.match(app, /onDismiss=\{\(\) => setShowAuthModal\(false\)\}/);
+  assert.match(app, /<SignInRequired/);
+  assert.match(app, /href=\{TAB_ROUTES\[item\.tab\]\}/, "menu com links de verdade");
+  assert.match(app, /href=\{`\$\{BLOG_ROUTE_PREFIX\}\$\{encodeURIComponent\(post\.slug\)\}`\}/, "cartões de artigo são links");
+  const modal = read("src/components/AuthModal.tsx");
+  assert.match(modal, /sendPasswordResetEmail/);
+  assert.match(modal, /Continuar sem entrar/);
+});
+
+test("Servidor: cover do blog no escopo certo, Mercado Pago não derruba o site, limites e exclusão de conta", () => {
+  const server = read("server.ts");
+  const coverFn = server.indexOf("async function generateAndStoreBlogCover(");
+  const startFn = server.indexOf("async function startServer()");
+  assert.ok(server.indexOf("const BLOG_COVER_MAX_ATTEMPTS = 3;") < coverFn && coverFn < startFn, "constante fora do startServer");
+  assert.ok(server.indexOf("function buildCoverVarietyLines(") < startFn);
+  assert.doesNotMatch(server, /throw new Error\(\s*"MERCADO_PAGO_ACCESS_TOKEN não configurado nas variáveis de ambiente\."\s*\);\s*\}\s*\n\s*const mercadoPagoClient/);
+  assert.match(server, /function getMercadoPagoClient\(\)/);
+  assert.match(server, /app\.delete\("\/api\/users\/me"/);
+  assert.match(server, /app\.get\("\/api\/plans"/);
+  assert.match(server, /app\.get\("\/api\/admin\/health", requireAdmin/);
+  assert.match(server, /app\.get\("\/api\/admin\/logs", requireAdmin/);
+  assert.match(server, /collection\("donations"\)/);
+  assert.match(server, /express\.static\(distPath, \{ index: false/);
+  const pkg = JSON.parse(read("package.json"));
+  assert.match(pkg.scripts.build, /scripts\/prepare-template\.mjs/);
+  const security = read("security.ts");
+  assert.match(security, /app\.use\("\/api\/donations\/create-preference", paymentLimiter\)/);
+});
+
+test("Painel: sem dados falsos (gráfico, estado, logs, preços) e rejeição pede motivo", () => {
+  const admin = read("src/components/AdminPanel.tsx");
+  assert.doesNotMatch(admin, /\[45, 60, 52, 70/, "gráfico fictício removido");
+  assert.doesNotMatch(admin, /Ativo e Saudável/);
+  assert.match(admin, /\/api\/admin\/health/);
+  assert.match(admin, /\/api\/admin\/logs/);
+  assert.match(admin, /Motivo da rejeição/);
+  assert.match(admin, /rejectionReason/);
+  assert.ok(!fs.existsSync("src/components/SEOConfig.tsx"), "SEO Cockpit falso removido");
+  const home = read("src/components/HomeDashboard.tsx");
+  assert.doesNotMatch(home, /BLOG_POSTS/, "início mostra artigos reais");
+  assert.doesNotMatch(home, /livre de anúncios/);
 });
