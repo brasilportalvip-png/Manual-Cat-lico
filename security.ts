@@ -286,7 +286,7 @@ function applyApiResponseProtection(
 
   res.setHeader(
     "Permissions-Policy",
-    "camera=(), microphone=(), geolocation=(), browsing-topics=()"
+    "camera=(), microphone=(), geolocation=()"
   );
 
   next();

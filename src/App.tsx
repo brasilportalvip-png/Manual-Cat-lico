@@ -37,6 +37,8 @@ import AuthModal from "./components/AuthModal";
 import { ARTICLE_PREFIX, PAGE_META, TAB_ROUTES, applyPageMeta, tabFromPath } from "./site/routes";
 import { ContactPage, CookiesPage, NotFoundPage, PrivacyPage, TermsPage } from "./site/LegalPages";
 import { CookieConsent, SiteFooter } from "./site/SiteChrome";
+import RelatedArticles from "./site/RelatedArticles";
+import ChatMarkdown from "./components/ChatMarkdown";
 
 
 
@@ -2557,9 +2559,12 @@ onClick={() => {
 
 <img
   src={selectedBlogPost.imageUrl}
-  alt={selectedBlogPost.title}
+  alt={selectedBlogPost.imageAlt || selectedBlogPost.title}
+  width={1600}
+  height={900}
   className="w-full h-full object-cover brightness-95"
   loading="eager"
+  fetchPriority="high"
   referrerPolicy="no-referrer"
   onError={(event) => {
     const imageContainer =
@@ -2621,7 +2626,7 @@ onClick={() => {
 
 
                     <div className="space-y-2">
-                      <h2 className="font-serif text-3xl font-bold text-nature-heading leading-tight">{selectedBlogPost.title}</h2>
+                      <h1 className="font-serif text-3xl font-bold text-nature-heading leading-tight">{selectedBlogPost.title}</h1>
                       <div className="flex items-center gap-4 text-xs text-nature-secondary font-medium">
                         <span>Por {selectedBlogPost.author}</span>
                         <span>•</span>
@@ -2631,8 +2636,8 @@ onClick={() => {
                       </div>
                     </div>
 
-                    <div className="prose prose-stone max-w-none text-nature-text dark:text-stone-200 leading-relaxed text-sm whitespace-pre-wrap space-y-4">
-                      {selectedBlogPost.content}
+                    <div className="max-w-none text-nature-text dark:text-stone-200" id="blog-article-content">
+                      <ChatMarkdown content={selectedBlogPost.content} headingOffset={0} className="text-[15px]" />
                     </div>
 
                     {/* FAQ Accordion Block */}
@@ -2656,6 +2661,17 @@ onClick={() => {
                         </div>
                       </div>
                     )}
+
+                    <RelatedArticles
+                      current={selectedBlogPost}
+                      posts={blogPosts}
+                      onOpen={(post) => {
+                        if (!post.slug) return;
+                        window.history.pushState({}, "", `${BLOG_ROUTE_PREFIX}${encodeURIComponent(post.slug)}`);
+                        void loadPublishedBlogPostBySlug(post.slug);
+                        document.getElementById("blog-detail-pane")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                      }}
+                    />
 
                     {/* Footer discussion widget */}
                     <div className="p-6 bg-[#F1EDE4] dark:bg-stone-850 rounded-2xl border border-nature-border space-y-3 mt-8">
@@ -2745,7 +2761,10 @@ onClick={() => {
 
 <img
   src={post.imageUrl}
-  alt={post.title}
+  alt={post.imageAlt || post.title}
+  width={640}
+  height={360}
+  decoding="async"
   className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-300"
   loading="lazy"
   referrerPolicy="no-referrer"

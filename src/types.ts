@@ -126,6 +126,8 @@ export interface BlogPost {
 
   imageUrl?: string;
   imageSuggestions?: string;
+  /** Texto alternativo da capa (SEO de imagens). */
+  imageAlt?: string;
 
   slug?: string;
   metaDescription?: string;

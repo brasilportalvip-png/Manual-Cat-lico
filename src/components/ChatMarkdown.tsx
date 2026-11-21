@@ -144,17 +144,33 @@ const HEADING_CLASS: Record<number, string> = {
   4: "text-sm font-semibold mt-3 mb-1",
 };
 
-export default function ChatMarkdown({ content }: { content: string }) {
+const ARTICLE_HEADING_CLASS: Record<number, string> = {
+  1: "text-2xl font-serif font-bold mt-8 mb-3",
+  2: "text-xl md:text-2xl font-serif font-bold mt-8 mb-3",
+  3: "text-lg font-serif font-semibold mt-6 mb-2",
+  4: "text-base font-semibold mt-4 mb-1",
+};
+
+export default function ChatMarkdown({
+  content,
+  headingOffset = 2,
+  className = "text-sm",
+}: {
+  content: string;
+  /** Quanto somar ao nível do título (chat: ## vira h4; artigo: 0, ## vira h2). */
+  headingOffset?: number;
+  className?: string;
+}) {
   const blocks = parseBlocks(content);
   return (
-    <div className="mc-chat-md text-sm leading-relaxed font-sans space-y-2">
+    <div className={`mc-chat-md ${className} leading-relaxed font-sans space-y-2`}>
       {blocks.map((block, index) => {
         const key = `b${index}`;
         switch (block.kind) {
           case "heading": {
-            const Tag = (`h${Math.min(block.level + 2, 6)}`) as "h3";
+            const Tag = (`h${Math.min(Math.max(block.level + headingOffset, 2), 6)}`) as "h3";
             return (
-              <Tag key={key} className={HEADING_CLASS[Math.min(block.level, 4)]}>
+              <Tag key={key} className={(headingOffset === 0 ? ARTICLE_HEADING_CLASS : HEADING_CLASS)[Math.min(block.level, 4)]}>
                 {renderInline(block.text, key)}
               </Tag>
             );
