@@ -24,7 +24,7 @@ import {
 
 import { validateMercadoPagoWebhook } from "./mercadopago-webhook-security";
 import fs from "node:fs";
-import { brazilDateKey, cleanText, normalizeOfficialLiturgy } from "./lib/liturgia";
+import { brazilDateKey, cleanText, isSaintDateInRange, normalizeOfficialLiturgy, saintFromLiturgyName } from "./lib/liturgia";
 import { buildTeofiloInstruction, extractSearchSources, extractSearchSuggestionsHtml } from "./lib/teofilo";
 import { EmptyGeminiResponseError, generateWithFallback } from "./lib/geminiModels";
 import { renderSeoHtml } from "./lib/seoHtml";
@@ -2848,21 +2848,52 @@ app.post("/api/santo-do-dia", async (req, res) => {
     dateKey = rawDate;
   }
 
-  const cacheKey = `santo-${dateKey}`;
+  if (!isSaintDateInRange(dateKey)) {
+    res.status(400).json({
+      error: "Escolha uma data de até 1 ano antes ou depois de hoje.",
+    });
+    return;
+  }
+
+  const cacheKey = `santo-v2-${dateKey}`;
 
   if (apiCache.has(cacheKey)) {
-    console.log(
-      `[Cache] Serving Santo do Dia for key: ${cacheKey}`
-    );
-
     res.json(apiCache.get(cacheKey));
     return;
   }
 
+  // Guardado no banco: todos veem o mesmo santo no mesmo dia.
+  const santoRef = getAdminDb().collection("santo_cache").doc(dateKey);
   try {
-    const prompt = `Gere informações sobre o Santo do Dia para a data: ${dateObj.toLocaleDateString(
-      "pt-BR"
-    )}.
+    const saved = await santoRef.get();
+    const savedData: any = saved.exists ? saved.data() : null;
+    if (savedData?.nome && savedData?.historia) {
+      apiCache.set(cacheKey, savedData);
+      res.json(savedData);
+      return;
+    }
+  } catch (error) {
+    console.error("[Santo] falha ao ler o cache no Firestore:", error);
+  }
+
+  // O santo vem da celebração litúrgica OFICIAL do dia (CNBB), quando houver.
+  let officialCelebration: string | null = null;
+  try {
+    const liturgyOfDay = await getLiturgyForDate(dateKey);
+    officialCelebration = saintFromLiturgyName(liturgyOfDay?.diaLiturgico);
+  } catch (error) {
+    console.error("[Santo] não foi possível ler a liturgia do dia:", error);
+  }
+
+  try {
+    const saintInstruction = officialCelebration
+      ? `A celebração do dia ${dateObj.toLocaleDateString("pt-BR")} no calendário litúrgico oficial da Igreja no Brasil é: "${officialCelebration}".
+Escreva SOMENTE sobre esta celebração. Use exatamente este nome no campo "nome" (pode tirar apenas a palavra "Memória", "Festa" ou "Solenidade").`
+      : `Não há memória obrigatória de santo no calendário litúrgico do Brasil em ${dateObj.toLocaleDateString("pt-BR")}.
+Escolha um santo ou beato que o Martirológio Romano comemora EXATAMENTE nesta data (dia e mês). Não invente: se não tiver certeza, escolha um santo amplamente conhecido cuja festa seja neste dia.`;
+
+    const prompt = `Gere informações sobre o Santo do Dia.
+${saintInstruction}
 
 Retorne em formato JSON contendo os seguintes campos exatamente:
 {
@@ -2901,17 +2932,33 @@ Gere um JSON puro e válido, sem marcações markdown externas.`;
       );
     }
 
-    apiCache.set(cacheKey, data);
-    res.json(data);
+    const saintData = {
+      nome: officialCelebration ? cleanText(data.nome) || officialCelebration : cleanText(data.nome),
+      epiteto: cleanText(data.epiteto),
+      periodo: cleanText(data.periodo),
+      historia: String(data.historia).trim(),
+      reflexao: String(data.reflexao).trim(),
+      oracao: String(data.oracao).trim(),
+      fonte: officialCelebration
+        ? { nome: "Calendário litúrgico oficial – CNBB", celebracao: officialCelebration }
+        : { nome: "Martirológio Romano" },
+      data: dateKey,
+    };
+
+    await santoRef.set({ ...saintData, savedAt: new Date().toISOString() }).catch((error: unknown) =>
+      console.error("[Santo] falha ao salvar no Firestore:", error)
+    );
+    apiCache.set(cacheKey, saintData);
+    res.json(saintData);
   } catch (error: unknown) {
     console.error(
       "Erro ao obter Santo do Dia, usando fallback:",
       error
     );
 
+    // A reserva não é guardada: na próxima visita tenta de novo o santo certo.
     const fallbackData = getFallbackSanto(dateObj);
 
-    apiCache.set(cacheKey, fallbackData);
     res.json(fallbackData);
   }
 });

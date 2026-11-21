@@ -50,6 +50,13 @@ const API_URL = "";
 
 const BLOG_ROUTE_PREFIX = ARTICLE_PREFIX;
 
+/** Soma dias a uma data AAAA-MM-DD (usado no limite de datas do Santo do Dia). */
+function shiftDateKey(dateKey: string, days: number): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d + days));
+  return date.toISOString().slice(0, 10);
+}
+
 /** Hoje (AAAA-MM-DD) no horário de Brasília. */
 function brazilToday(): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -2162,6 +2169,8 @@ onClick={() => {
                   <input 
                     type="date" 
                     value={santoDate} 
+                    min={shiftDateKey(brazilToday(), -366)}
+                    max={shiftDateKey(brazilToday(), 366)}
                     onChange={handleSantoDateChange}
                     className="border border-nature-border rounded-lg p-2 text-sm bg-[#F9F7F2] dark:bg-stone-950 text-nature-text dark:text-stone-200 outline-none focus:border-nature-primary"
                   />
@@ -2198,6 +2207,11 @@ onClick={() => {
                       <span className="inline-block bg-nature-accent text-nature-secondary px-3 py-1 rounded-full text-xs font-medium border border-nature-border/40 mt-1">
                         Período: {santo.periodo}
                       </span>
+                      {santo.fonte?.nome && (
+                        <p className="text-[11px] text-nature-muted pt-1" id="santo-fonte">
+                          Fonte: {santo.fonte.nome}
+                        </p>
+                      )}
                     </div>
 
                     {/* Santo História */}

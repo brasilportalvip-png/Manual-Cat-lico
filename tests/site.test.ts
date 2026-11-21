@@ -338,3 +338,23 @@ test("Auditoria 2: chat aceita respostas longas, créditos voltam se a IA ficar 
   const profile = fs.readFileSync(new URL("../src/components/UserProfile.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(profile, /Benfeitor desde Julho, 2026/);
 });
+
+test("Santo do Dia: vem da liturgia oficial, fica guardado no banco e só aceita datas de ±1 ano; idioma falso removido", async () => {
+  const { saintFromLiturgyName, isSaintDateInRange } = await import("../lib/liturgia");
+  assert.equal(saintFromLiturgyName("Santa Cecília, virgem e mártir, Memória"), "Santa Cecília, virgem e mártir");
+  assert.equal(saintFromLiturgyName("Apresentação da Bem-aventurada Virgem Maria, Memória"), "Apresentação da Bem-aventurada Virgem Maria");
+  assert.equal(saintFromLiturgyName("Todos os Santos, Solenidade"), "Todos os Santos");
+  assert.equal(saintFromLiturgyName("Sábado da 33ª Semana do Tempo Comum"), null);
+  assert.equal(saintFromLiturgyName("Nosso Senhor Jesus Cristo, Rei do Universo, Solenidade"), null);
+  assert.equal(saintFromLiturgyName(undefined), null);
+  assert.ok(isSaintDateInRange("2026-11-21", "2026-11-21"));
+  assert.ok(isSaintDateInRange("2027-11-21", "2026-11-21"));
+  assert.ok(!isSaintDateInRange("2028-01-01", "2026-11-21"));
+  assert.ok(!isSaintDateInRange("1500-01-01", "2026-11-21"));
+  const server = fs.readFileSync(new URL("../server.ts", import.meta.url), "utf8");
+  assert.match(server, /collection\("santo_cache"\)\.doc\(dateKey\)/);
+  assert.match(server, /officialCelebration = saintFromLiturgyName\(liturgyOfDay\?\.diaLiturgico\)/);
+  assert.match(server, /if \(!isSaintDateInRange\(dateKey\)\)/);
+  const profile = fs.readFileSync(new URL("../src/components/UserProfile.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(profile, /Lingua Latina|English \(United States\)|setLanguage/);
+});
