@@ -1059,7 +1059,7 @@ return (
   <div
     className={`min-h-screen flex ${
       isDarkMode
-        ? "bg-stone-950 text-stone-200"
+        ? "mc-dark bg-stone-950 text-stone-200"
         : "bg-nature-bg text-nature-text"
     }`}
     id="app-container"
