@@ -199,3 +199,20 @@ test("Chat: formatação das respostas vira títulos/listas/negrito sem executar
   assert.match(html, /&lt;img/);
   assert.doesNotMatch(html, /\*\*|###/);
 });
+
+test("Irmão Teófilo: Sugestões de pesquisa do Google exibidas isoladas (sem scripts)", async () => {
+  const { extractSearchSuggestionsHtml, buildSuggestionsDocument } = await import("../lib/teofilo");
+  const html = '<style>.chip{}</style><div class="carousel"><a class="chip" href="https://www.google.com/search?q=papa">papa</a></div>';
+  const response = { candidates: [{ groundingMetadata: { searchEntryPoint: { renderedContent: html } } }] };
+  assert.equal(extractSearchSuggestionsHtml(response), html);
+  assert.equal(extractSearchSuggestionsHtml({}), undefined);
+  assert.equal(extractSearchSuggestionsHtml({ candidates: [{ groundingMetadata: { searchEntryPoint: { renderedContent: "x".repeat(20001) } } }] }), undefined);
+  const doc = buildSuggestionsDocument(html);
+  assert.match(doc, /<base target="_blank">/);
+  assert.ok(doc.includes(html), "HTML do Google sem alteração");
+  const server = fs.readFileSync(new URL("../server.ts", import.meta.url), "utf8");
+  assert.match(server, /searchSuggestionsHtml: extractSearchSuggestionsHtml\(response\)/);
+  const chat = fs.readFileSync(new URL("../src/components/TeofiloChat.tsx", import.meta.url), "utf8");
+  assert.match(chat, /sandbox="allow-popups allow-popups-to-escape-sandbox"/);
+  assert.doesNotMatch(chat, /allow-scripts|allow-same-origin/);
+});

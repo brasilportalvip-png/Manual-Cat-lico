@@ -5,6 +5,8 @@ export interface Message {
   timestamp: string;
   /** Links consultados pela Pesquisa Google nesta resposta. */
   sources?: { title: string; url: string }[];
+  /** HTML das Sugestões de pesquisa do Google (mostrado num iframe isolado). */
+  searchSuggestionsHtml?: string;
 }
 
 export interface Saint {

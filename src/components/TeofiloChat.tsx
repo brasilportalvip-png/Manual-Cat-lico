@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import ChatMarkdown from "./ChatMarkdown";
+import { buildSuggestionsDocument } from "../../lib/teofilo";
 import {
   Send,
   Compass,
@@ -242,6 +243,12 @@ const assistantMsg: Message = {
         )
         .slice(0, 6)
     : undefined,
+  searchSuggestionsHtml:
+    typeof data?.searchSuggestionsHtml === "string" &&
+    data.searchSuggestionsHtml.trim() &&
+    data.searchSuggestionsHtml.length <= 20000
+      ? data.searchSuggestionsHtml
+      : undefined,
   timestamp: new Date().toLocaleTimeString("pt-BR", {
     hour: "2-digit",
     minute: "2-digit",
@@ -425,6 +432,19 @@ setMessages((previousMessages) => [
                         </span>
                       ))}
                     </div>
+                  )}
+                  {msg.role === "assistant" && msg.searchSuggestionsHtml && (
+                    // Sugestões de pesquisa do Google, exibidas como o Google envia.
+                    // Iframe isolado: sem scripts e sem acesso ao site; links abrem em nova aba.
+                    <iframe
+                      title="Sugestões de pesquisa do Google"
+                      srcDoc={buildSuggestionsDocument(msg.searchSuggestionsHtml)}
+                      sandbox="allow-popups allow-popups-to-escape-sandbox"
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      className="mt-2 w-full h-16 border-0 bg-transparent"
+                      id={`message-search-suggestions-${msg.id}`}
+                    />
                   )}
                   <span className="block text-[10px] mt-2 text-right opacity-60">
                     {msg.timestamp}
