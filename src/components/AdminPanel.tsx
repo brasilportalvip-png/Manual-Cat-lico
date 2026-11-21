@@ -27,7 +27,8 @@ import SEOConfig from "./SEOConfig";
 import { getAuth } from "firebase/auth";
 
 
-const API_URL = "https://manual-cat-lico.vercel.app";
+// Mesmo endereço do site (produção, Preview da Vercel e app Android, que abre o site).
+const API_URL = "";
 
 
 interface AdminUser {
@@ -794,7 +795,7 @@ const stats = [
                   <span className="text-emerald-600 font-bold">● Ativo e Saudável</span>
                 </div>
                 <div className="flex justify-between items-center py-2 border-b border-nature-border/40">
-                  <span className="font-medium text-nature-secondary">Modelo IA (Gemini 3.5 Flash)</span>
+                  <span className="font-medium text-nature-secondary">Modelo IA (Gemini 3.8 Flash · reservas 3.7 e 3.6)</span>
                   <span className="text-emerald-600 font-bold">● Conectado</span>
                 </div>
                 <div className="flex justify-between items-center py-2 border-b border-nature-border/40">
@@ -896,6 +897,7 @@ const stats = [
                           <option value="free">Free</option>
                           <option value="prata">Prata</option>
                           <option value="ouro">Ouro</option>
+                          <option value="diamante">Diamante</option>
                         </select>
                       </td>
                       <td className="p-3 text-center font-mono font-bold">{user.credits}</td>

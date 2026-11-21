@@ -9,7 +9,8 @@ import {
 } from "lucide-react";
 import { Browser } from "@capacitor/browser";
 
-const API_URL = "https://manual-cat-lico.vercel.app";
+// Mesmo endereço do site (produção, Preview da Vercel e app Android, que abre o site).
+const API_URL = "";
 
 interface DonationsProps {
   onDonate: (amount: number) => void;

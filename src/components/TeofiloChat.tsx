@@ -27,7 +27,8 @@ import {
 import { Message } from "../types";
 import { auth } from "../firebase";
 
-const API_URL = "https://manual-cat-lico.vercel.app";
+// Mesmo endereço do site (produção, Preview da Vercel e app Android, que abre o site).
+const API_URL = "";
 
 interface TeofiloChatProps {
   initialPrompt?: string;
