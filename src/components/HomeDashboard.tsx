@@ -52,7 +52,9 @@ export default function HomeDashboard({
         }`}
         id="hero-banner"
       >
+        <div className="mc-rays" aria-hidden="true" />
         <div className="max-w-2xl relative z-10 space-y-4">
+          <div className="mc-halo" aria-hidden="true" />
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-nature-primary text-white shadow-xs">
             <span>†</span> Manual Católico e Direção Espiritual
           </div>
@@ -91,11 +93,11 @@ export default function HomeDashboard({
       </section>
 
       {/* Grid: Daily Liturgy Readings & Saint of the Day */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6" id="dashboard-daily-grids">
+      <div className="mc-stagger grid grid-cols-1 md:grid-cols-2 gap-6" id="dashboard-daily-grids">
         
         {/* Left Card: Santo do Dia */}
         <div 
-          className={`border rounded-2xl p-6 transition-all shadow-xs flex flex-col justify-between ${
+          className={`mc-shine border rounded-2xl p-6 transition-all shadow-xs flex flex-col justify-between ${
             isDarkMode ? "bg-stone-900 border-stone-800" : "bg-white border-nature-border"
           }`}
           id="dashboard-santo-card"
@@ -105,8 +107,11 @@ export default function HomeDashboard({
               <span className="text-[10px] uppercase font-bold tracking-widest text-nature-muted flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-nature-primary" /> Santo do Dia
               </span>
-              <span className="text-xs font-mono font-medium text-nature-muted">
-                {new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}
+              <span className="flex items-center gap-2">
+                <span className="text-xs font-mono font-medium text-nature-muted">
+                  {new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" })}
+                </span>
+                <span className="mc-candle" aria-hidden="true"><span className="flame" /><span className="wax" /></span>
               </span>
             </div>
 
@@ -140,7 +145,7 @@ export default function HomeDashboard({
 
         {/* Right Card: Liturgia Diária (Evangelho e Salmo) */}
         <div 
-          className={`border rounded-2xl p-6 transition-all shadow-xs flex flex-col justify-between ${
+          className={`mc-shine border rounded-2xl p-6 transition-all shadow-xs flex flex-col justify-between ${
             isDarkMode ? "bg-stone-900 border-stone-800" : "bg-white border-nature-border"
           }`}
           id="dashboard-liturgia-card"
@@ -201,11 +206,11 @@ export default function HomeDashboard({
       </div>
 
       {/* Liturgical Calendar & Highlights */}
-      <section className="grid grid-cols-1 lg:grid-cols-3 gap-6" id="dashboard-mid-section">
+      <section className="mc-stagger grid grid-cols-1 lg:grid-cols-3 gap-6" id="dashboard-mid-section">
         
         {/* Oração do Dia Card */}
         <div 
-          className={`border rounded-2xl p-6 transition-all shadow-xs lg:col-span-2 flex flex-col justify-between ${
+          className={`mc-shine border rounded-2xl p-6 transition-all shadow-xs lg:col-span-2 flex flex-col justify-between ${
             isDarkMode ? "bg-stone-900 border-stone-800" : "bg-[#F1EDE4] border-nature-border/60"
           }`}
           id="dashboard-prayer-card"
@@ -231,7 +236,7 @@ export default function HomeDashboard({
 
         {/* Destaques (Highlights) / Quick Links */}
         <div 
-          className={`border rounded-2xl p-6 transition-all shadow-xs ${
+          className={`mc-shine border rounded-2xl p-6 transition-all shadow-xs ${
             isDarkMode ? "bg-stone-900 border-stone-800" : "bg-white border-nature-border"
           }`}
           id="dashboard-destaques-card"
@@ -303,7 +308,7 @@ export default function HomeDashboard({
             <div 
               key={post.id}
               onClick={() => onNavigateToTab("blog", post)}
-              className={`border rounded-2xl overflow-hidden shadow-xs hover:shadow-sm cursor-pointer transition-all duration-200 flex flex-col h-full group ${
+              className={`mc-shine border rounded-2xl overflow-hidden shadow-xs hover:shadow-sm cursor-pointer transition-all duration-200 flex flex-col h-full group ${
                 isDarkMode ? "bg-stone-900 border-stone-800" : "bg-white border-nature-border"
               }`}
               id={`home-blog-${post.id}`}

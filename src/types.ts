@@ -27,11 +27,17 @@ export interface Liturgy {
     refrão: string;
     texto: string;
   };
+  segundaLeitura?: {
+    referencia: string;
+    texto: string;
+  };
   evangelho: {
     referencia: string;
     texto: string;
   };
   reflexao: string;
+  /** Origem oficial das leituras (exibida na página). */
+  fonte?: { nome: string; url: string };
 }
 
 export interface StudyGuide {

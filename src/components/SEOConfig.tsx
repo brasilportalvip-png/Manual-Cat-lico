@@ -8,13 +8,13 @@ interface SEOConfigProps {
 export default function SEOConfig({ isDarkMode }: SEOConfigProps) {
   const [metaTitle, setMetaTitle] = useState("Manual Católico - Orações, Liturgia e Inteligência Artificial");
   const [metaDesc, setMetaDesc] = useState("Consulte a Bíblia Sagrada, o Catecismo da Igreja Católica, a Liturgia Diária e converse com o Irmão Teófilo sobre fé e sã doutrina.");
-  const [canonicalUrl, setCanonicalUrl] = useState("https://manualcatolico.com.br");
+  const [canonicalUrl, setCanonicalUrl] = useState("https://manual-cat-lico.vercel.app");
   const [ogType, setOgType] = useState("website");
   const [robotsTxt, setRobotsTxt] = useState(`User-agent: *
 Allow: /
 Disallow: /admin/
 Disallow: /api/
-Sitemap: https://manualcatolico.com.br/sitemap.xml`);
+Sitemap: https://manual-cat-lico.vercel.app/sitemap.xml`);
 
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -36,7 +36,7 @@ Sitemap: https://manualcatolico.com.br/sitemap.xml`);
   "creator": {
     "@type": "Organization",
     "name": "Manual Católico Apostolado",
-    "logo": "https://manualcatolico.com.br/logo.png"
+    "logo": "https://manual-cat-lico.vercel.app/images/og-manual-catolico.jpg"
   },
   "breadcrumb": {
     "@type": "BreadcrumbList",

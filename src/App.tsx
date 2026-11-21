@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { 
   BookOpen, 
   Calendar, 
@@ -34,6 +34,9 @@ import { Saint, Liturgy, StudyGuide, TraditionalPrayer, BlogPost, AdminConfig, U
 import { onAuthStateChanged, signOut, User as FirebaseUser } from "firebase/auth";
 import { auth } from "./firebase";
 import AuthModal from "./components/AuthModal";
+import { ARTICLE_PREFIX, PAGE_META, TAB_ROUTES, applyPageMeta, tabFromPath } from "./site/routes";
+import { ContactPage, CookiesPage, NotFoundPage, PrivacyPage, TermsPage } from "./site/LegalPages";
+import { CookieConsent, SiteFooter } from "./site/SiteChrome";
 
 
 
@@ -42,7 +45,17 @@ import AuthModal from "./components/AuthModal";
 
 const API_URL = "https://manual-cat-lico.vercel.app";
 
-const BLOG_ROUTE_PREFIX = "/artigos/";
+const BLOG_ROUTE_PREFIX = ARTICLE_PREFIX;
+
+/** Hoje (AAAA-MM-DD) no horário de Brasília. */
+function brazilToday(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
 
 function getBlogSlugFromPath(): string {
   const pathname = window.location.pathname;
@@ -64,7 +77,11 @@ export default function App() {
 
 
 
-  const [activeTab, setActiveTab] = useState<string>("home");
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    typeof window === "undefined" ? "home" : tabFromPath(window.location.pathname).tab
+  );
+  const [cookiePrefsOpen, setCookiePrefsOpen] = useState(false);
+  const fromPopStateRef = useRef(false);
 const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
   const [chatPrompt, setChatPrompt] = useState<string>("");
@@ -375,14 +392,12 @@ package200Price: 200,
   };
 
   // States for dynamic data fetching
-  const [santoDate, setSantoDate] = useState<string>(
-  new Date().toISOString().split("T")[0]
-);
+  const [santoDate, setSantoDate] = useState<string>(brazilToday());
 const [santo, setSanto] = useState<Saint | null>(null);
 const [loadingSanto, setLoadingSanto] = useState<boolean>(false);
 const [santoError, setSantoError] = useState<string | null>(null);
 
-  const [liturgiaDate, setLiturgiaDate] = useState<string>(new Date().toISOString().split("T")[0]);
+  const [liturgiaDate, setLiturgiaDate] = useState<string>(brazilToday());
   
 const [liturgia, setLiturgia] = useState<Liturgy | null>(null);
 const [loadingLiturgia, setLoadingLiturgia] = useState<boolean>(false);
@@ -587,9 +602,9 @@ useEffect(() => {
 
 useEffect(() => {
   const handlePopState = () => {
-    const articleSlug = getBlogSlugFromPath();
-
-    setActiveTab("blog");
+    const { tab, slug: articleSlug } = tabFromPath(window.location.pathname);
+    fromPopStateRef.current = true;
+    setActiveTab(tab);
     setSelectedBlogPostError(null);
 
     if (articleSlug) {
@@ -668,6 +683,38 @@ useEffect(() => {
       }
     }
   }, [selectedBlogPost]);
+
+  // Cada seção tem endereço próprio (/liturgia, /santo-do-dia, /artigos/...) e
+  // título, descrição e canonical corretos — assim o Google indexa cada página.
+  useEffect(() => {
+    const current = window.location.pathname.replace(/\/+$/, "") || "/";
+    const articlePath = selectedBlogPost?.slug
+      ? `${ARTICLE_PREFIX}${encodeURIComponent(selectedBlogPost.slug)}`
+      : "";
+    const target = activeTab === "blog" && articlePath ? articlePath : TAB_ROUTES[activeTab] || "/";
+    const waitingArticle = activeTab === "blog" && !selectedBlogPost && current.startsWith(ARTICLE_PREFIX);
+
+    if (activeTab !== "naoencontrado" && !waitingArticle && current !== target) {
+      if (fromPopStateRef.current) window.history.replaceState({}, "", target);
+      else window.history.pushState({}, "", target);
+    }
+    fromPopStateRef.current = false;
+
+    if (activeTab === "blog" && selectedBlogPost) {
+      applyPageMeta(target, {
+        title: `${selectedBlogPost.title} | Manual Católico Irmão Teófilo`,
+        description: (selectedBlogPost.metaDescription || selectedBlogPost.summary || PAGE_META["/blog"].description).slice(0, 300),
+      });
+    } else if (!waitingArticle) {
+      applyPageMeta(TAB_ROUTES[activeTab] || "/");
+    }
+  }, [activeTab, selectedBlogPost]);
+
+  const navigateTo = (tab: string) => {
+    setSelectedBlogPost(null);
+    setActiveTab(tab);
+    document.getElementById("tab-container")?.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   // Fetch Santo do Dia
   const fetchSanto = async (dateStr: string) => {
@@ -1125,7 +1172,7 @@ return (
 <div className="mb-8 text-center" id="sidebar-brand">
 
   <img
-    src="/images/irmao-teofilo.png"
+    src="/images/irmao-teofilo-avatar.webp"
     alt="Irmão Teófilo"
     className="mx-auto w-28 h-28 rounded-full object-cover border-4 border-amber-500 shadow-xl"
   />
@@ -1170,7 +1217,7 @@ return (
               
 
 onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("home");
   setSelectedPrayer(null);
@@ -1196,7 +1243,7 @@ onClick={() => {
               
 
 onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("chat");
   setSelectedPrayer(null);
@@ -1219,7 +1266,7 @@ onClick={() => {
            
 <button
   onClick={() => {
-    window.history.pushState({}, "", "/");
+    /* endereço atualizado pelo efeito de rotas */
 
     setActiveTab("liturgia");
     setSelectedPrayer(null);
@@ -1242,7 +1289,7 @@ onClick={() => {
 
             <button 
               onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("santo");
   setSelectedPrayer(null);
@@ -1261,7 +1308,7 @@ onClick={() => {
 
             <button 
               onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("estudos");
   setSelectedPrayer(null);
@@ -1280,7 +1327,7 @@ onClick={() => {
 
             <button 
 onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("oracoes");
   setSelectedBlogPost(null);
@@ -1301,7 +1348,7 @@ onClick={() => {
 
 
 onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("blog");
   setSelectedPrayer(null);
@@ -1357,7 +1404,7 @@ onClick={() => {
 
 
 onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("donations");
   setSelectedPrayer(null);
@@ -1381,7 +1428,7 @@ onClick={() => {
 
 
 onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("profile");
   setSelectedPrayer(null);
@@ -1408,7 +1455,7 @@ onClick={() => {
 {userProfile?.role === "admin" && (
   <button
     onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("admin");
   setSelectedPrayer(null);
@@ -1586,7 +1633,7 @@ onClick={() => {
                 <button
                   type="button"
                   onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("home");
   setSelectedPrayer(null);
@@ -1602,7 +1649,7 @@ onClick={() => {
                 <button
                   type="button"
                   onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("chat");
   setSelectedPrayer(null);
@@ -1618,7 +1665,7 @@ onClick={() => {
                 <button
                   type="button"
                   onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("liturgia");
   setSelectedPrayer(null);
@@ -1634,7 +1681,7 @@ onClick={() => {
                 <button
                   type="button"
                   onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("santo");
   setSelectedPrayer(null);
@@ -1650,7 +1697,7 @@ onClick={() => {
                 <button
                   type="button"
                   onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("estudos");
   setSelectedPrayer(null);
@@ -1666,7 +1713,7 @@ onClick={() => {
                 <button
                   type="button"
                   onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("oracoes");
   setSelectedBlogPost(null);
@@ -1684,7 +1731,7 @@ onClick={() => {
 
 
 onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("blog");
   setSelectedPrayer(null);
@@ -1722,7 +1769,7 @@ onClick={() => {
                 <button
                   type="button"
                   onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("donations");
   setSelectedPrayer(null);
@@ -1738,7 +1785,7 @@ onClick={() => {
                 <button
                   type="button"
                   onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("profile");
   setSelectedPrayer(null);
@@ -1755,7 +1802,7 @@ onClick={() => {
                   <button
                     type="button"
                     onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setActiveTab("admin");
   setSelectedPrayer(null);
@@ -1919,10 +1966,18 @@ onClick={() => {
     </span>
   </div>
 ) : liturgiaError ? (
-  <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
+  <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center space-y-3">
     <p className="text-sm font-semibold text-red-700">
       {liturgiaError}
     </p>
+    <a
+      href="https://liturgiadiaria.edicoescnbb.com.br/"
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-block text-sm font-bold text-nature-primary underline"
+    >
+      Abrir a Liturgia Diária da CNBB
+    </a>
   </div>
 ) : liturgia ? (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -1979,6 +2034,19 @@ onClick={() => {
                       </div>
                     </div>
 
+                    {/* Segunda Leitura (domingos e solenidades) */}
+                    {liturgia.segundaLeitura && (
+                      <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-6 shadow-xs">
+                        <div className="flex justify-between items-center border-b border-nature-border pb-3 mb-4">
+                          <span className="text-xs uppercase tracking-widest font-bold text-nature-muted">Segunda Leitura</span>
+                          <span className="text-xs font-serif font-semibold text-nature-primary italic">{liturgia.segundaLeitura.referencia}</span>
+                        </div>
+                        <div className="prose prose-stone max-w-none text-nature-text dark:text-stone-200 leading-relaxed text-sm whitespace-pre-line">
+                          {liturgia.segundaLeitura.texto}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Evangelho */}
                     <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-6 shadow-xs">
                       <div className="flex justify-between items-center border-b border-nature-border pb-3 mb-4">
@@ -1989,6 +2057,15 @@ onClick={() => {
                         {liturgia.evangelho.texto}
                       </div>
                     </div>
+
+                    {liturgia.fonte && (
+                      <p className="text-xs text-nature-muted text-center">
+                        Leituras oficiais — fonte:{" "}
+                        <a href={liturgia.fonte.url} target="_blank" rel="noopener noreferrer" className="underline font-semibold">
+                          {liturgia.fonte.nome}
+                        </a>
+                      </p>
+                    )}
                   </div>
 
                   {/* Right Column: Homily & actions */}
@@ -1999,8 +2076,9 @@ onClick={() => {
                       </h4>
                       <p className="text-xs text-nature-secondary italic mb-4">Meditação guiada pelo Irmão Teófilo</p>
                       <div className="text-sm text-nature-text dark:text-stone-200 leading-relaxed space-y-3 whitespace-pre-line">
-                        {liturgia.reflexao}
+                        {liturgia.reflexao || "A reflexão de hoje ainda está sendo preparada. As leituras ao lado são as oficiais do dia."}
                       </div>
+                      <p className="text-[10px] text-nature-muted mt-3">Reflexão gerada por inteligência artificial com base nas leituras oficiais.</p>
                     </div>
 
                     <div className="bg-nature-sidebar dark:bg-stone-900 border border-nature-border rounded-2xl p-6 shadow-xs">
@@ -2447,7 +2525,7 @@ onClick={() => {
 
 
 onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setSelectedBlogPostError(null);
   setSelectedBlogPost(null);
@@ -2521,7 +2599,7 @@ onClick={() => {
 
 
 onClick={() => {
-  window.history.pushState({}, "", "/");
+  /* endereço atualizado pelo efeito de rotas */
 
   setSelectedBlogPost(null);
   setSelectedBlogPostError(null);
@@ -2725,9 +2803,24 @@ onClick={() => {
             </div>
           )}
 
+          {/* Páginas institucionais e 404 */}
+          {activeTab === "privacidade" && <PrivacyPage isDarkMode={isDarkMode} />}
+          {activeTab === "termos" && <TermsPage isDarkMode={isDarkMode} />}
+          {activeTab === "cookies" && (
+            <CookiesPage isDarkMode={isDarkMode} onOpenPreferences={() => setCookiePrefsOpen(true)} />
+          )}
+          {activeTab === "contato" && <ContactPage isDarkMode={isDarkMode} />}
+          {activeTab === "naoencontrado" && <NotFoundPage isDarkMode={isDarkMode} onHome={() => navigateTo("home")} />}
+
+          <SiteFooter isDarkMode={isDarkMode} onNavigate={navigateTo} />
         </div>
       </div>
 
+      <CookieConsent
+        forceOpen={cookiePrefsOpen}
+        onClose={() => setCookiePrefsOpen(false)}
+        onNavigate={navigateTo}
+      />
     </div>
   );
 }

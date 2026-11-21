@@ -294,7 +294,7 @@ setMessages((previousMessages) => [
       <div className="flex justify-between items-center px-6 py-4 bg-nature-sidebar border-b border-nature-border" id="chat-header">
         <div className="flex items-center gap-3">
           <img
-  src="/images/irmao-teofilo.png"
+  src="/images/irmao-teofilo-avatar.webp"
   alt="Irmão Teófilo"
   className="w-14 h-14 rounded-full object-cover border-2 border-amber-500 shadow-lg"
 />
@@ -331,7 +331,7 @@ setMessages((previousMessages) => [
         {messages.length === 0 ? (
           <div className="h-full flex flex-col justify-center items-center text-center max-w-lg mx-auto py-8 animate-fade-in" id="welcome-chat-screen">
             <img
-  src="/images/irmao-teofilo.png"
+  src="/images/irmao-teofilo-avatar.webp"
   alt="Irmão Teófilo"
   className="w-28 h-28 rounded-full object-cover border-4 border-amber-500 shadow-xl mb-6"
 />
@@ -377,7 +377,7 @@ setMessages((previousMessages) => [
               >
                 {msg.role !== "user" && (
                   <img
-  src="/images/irmao-teofilo.png"
+  src="/images/irmao-teofilo-avatar.webp"
   alt="Irmão Teófilo"
   className="w-10 h-10 rounded-full object-cover border border-amber-500 shadow-md flex-shrink-0"
 />
@@ -403,7 +403,7 @@ setMessages((previousMessages) => [
             {isLoading && (
               <div className="flex gap-4 justify-start animate-pulse" id="loading-message">
                 <img
-  src="/images/irmao-teofilo.png"
+  src="/images/irmao-teofilo-avatar.webp"
   alt="Irmão Teófilo"
   className="w-10 h-10 rounded-full object-cover border border-amber-500 shadow-md flex-shrink-0"
 />
