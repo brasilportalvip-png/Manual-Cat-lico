@@ -254,3 +254,36 @@ test("Tema e identidade: cores novas, sem cinza nos textos, Teófilo sem rótulo
   const legal = fs.readFileSync(new URL("../src/site/LegalPages.tsx", import.meta.url), "utf8");
   assert.match(legal, /inteligência artificial/, "Termos continuam informando");
 });
+
+test("Blog: temas novos sem repetir, capa única com 3 tentativas, alt, FAQ para o Google e Leia também", async () => {
+  const server = fs.readFileSync(new URL("../server.ts", import.meta.url), "utf8");
+  assert.match(server, /async function proposeNewBlogTopic/);
+  assert.match(server, /const proposed = await proposeNewBlogTopic\(publishedArticles\)/);
+  assert.match(server, /BLOG_COVER_MAX_ATTEMPTS = 3/);
+  assert.match(server, /buildCoverVarietyLines\(recentCovers, attempt\)/);
+  assert.match(server, /recentCovers: await getRecentBlogCovers\(\)/);
+  assert.match(server, /imageAlt: generatedArticle\.imageAlt/);
+  assert.match(server, /\.\.\.buildFaqJsonLd\(article\.faq\)/);
+  assert.match(server, /"@type": "FAQPage"/);
+  const security = fs.readFileSync(new URL("../security.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(security, /browsing-topics/);
+  const { pickRelatedPosts } = await import("../src/site/RelatedArticles");
+  const post = (id: string, title: string, category: string) => ({ id, slug: id, title, category, summary: "", content: "", readTime: "", author: "", date: "" }) as any;
+  const current = post("a", "Como rezar o Santo Terço", "Espiritualidade");
+  const related = pickRelatedPosts(current, [current, post("b", "Mistérios do Santo Terço explicados", "Liturgia"), post("c", "Vida de São Francisco", "Santos"), post("d", "Oração da manhã", "Espiritualidade"), post("e", "Outro", "Teologia")]);
+  assert.equal(related.length, 3);
+  assert.equal(related[0].id, "b", "palavras em comum primeiro");
+  assert.ok(!related.some((p) => p.id === "a"), "não indica o próprio artigo");
+});
+
+test("Blog: artigo mostra títulos de verdade (H1 no título, ## vira H2) em vez de símbolos", async () => {
+  const React = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { default: ChatMarkdown } = await import("../src/components/ChatMarkdown");
+  const html = renderToStaticMarkup(React.createElement(ChatMarkdown, { content: "## Introdução\n\nTexto.\n\n### Detalhe", headingOffset: 0 }));
+  assert.match(html, /<h2[^>]*>Introdução<\/h2>/);
+  assert.match(html, /<h3[^>]*>Detalhe<\/h3>/);
+  const app = fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /<h1 className="font-serif text-3xl[^"]*">\{selectedBlogPost\.title\}<\/h1>/);
+  assert.match(app, /<ChatMarkdown content=\{selectedBlogPost\.content\} headingOffset=\{0\}/);
+});

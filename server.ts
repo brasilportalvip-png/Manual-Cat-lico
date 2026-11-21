@@ -474,7 +474,30 @@ async function generateAndStoreBlogCover(
     category: string;
     imageSuggestions: string;
     slug: string;
+  },
+  recentCovers: string[] = []
+): Promise<string> {
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= BLOG_COVER_MAX_ATTEMPTS; attempt++) {
+    try {
+      return await generateAndStoreBlogCoverOnce(article, recentCovers, attempt);
+    } catch (error) {
+      lastError = error;
+      console.error(`[Blog] capa: tentativa ${attempt} de ${BLOG_COVER_MAX_ATTEMPTS} falhou:`, error);
+    }
   }
+  throw lastError instanceof Error ? lastError : new Error("Não foi possível gerar a capa do artigo.");
+}
+
+async function generateAndStoreBlogCoverOnce(
+  article: {
+    title: string;
+    category: string;
+    imageSuggestions: string;
+    slug: string;
+  },
+  recentCovers: string[],
+  attempt: number
 ): Promise<string> {
   const storageBucket =
     process.env.FIREBASE_STORAGE_BUCKET?.trim();
@@ -490,6 +513,7 @@ async function generateAndStoreBlogCover(
     `Título do artigo: ${article.title}.`,
     `Categoria: ${article.category}.`,
     `Tema visual recomendado: ${article.imageSuggestions}.`,
+    ...buildCoverVarietyLines(recentCovers, attempt),
     "",
     "Requisitos obrigatórios:",
     "- proporção horizontal 16:9;",
@@ -505,7 +529,7 @@ async function generateAndStoreBlogCover(
 
   const client = getGeminiClient();
 
-  const response = await callWithRetry(async () => {
+  const response: any = await callWithRetry<any>(async () => {
     return client.models.generateContent({
       // gemini-3.1-flash-image foi desligado pelo Google em 29/10/2026; substituto oficial: Nano Banana 2.1.
       model: process.env.GEMINI_IMAGE_MODEL || "gemini-nano-banana-2.1",
@@ -1196,6 +1220,13 @@ function serializeBlogPost(
       typeof data.imageSuggestions === "string"
         ? data.imageSuggestions
         : undefined,
+
+    imageAlt:
+      typeof data.imageAlt === "string" && data.imageAlt.trim()
+        ? data.imageAlt.trim().slice(0, 160)
+        : typeof data.title === "string"
+          ? data.title
+          : undefined,
 
     metaDescription:
       typeof data.metaDescription === "string"
@@ -4235,6 +4266,8 @@ type GeneratedBlogArticle = {
   }>;
   schemaMarkup: string;
   imageSuggestions: string;
+  /** Texto alternativo (alt) da capa, com a palavra-chave — SEO de imagens. */
+  imageAlt: string;
   seoScore: {
     readability: string;
     seo: string;
@@ -4470,6 +4503,115 @@ function calculateAutomaticTopicSimilarity(
   );
 }
 
+const BLOG_COVER_MAX_ATTEMPTS = 3;
+
+/** Pede composições diferentes das capas recentes; a cada nova tentativa, muda o enquadramento. */
+function buildCoverVarietyLines(recentCovers: string[], attempt: number): string[] {
+  const lines: string[] = [];
+  const recent = recentCovers.filter((c) => typeof c === "string" && c.trim()).slice(0, 12);
+  if (recent.length) {
+    lines.push(
+      "Esta capa precisa ser visualmente diferente das capas recentes do site (outra cena, outro enquadramento, outra paleta e outro símbolo principal). Capas recentes:",
+      ...recent.map((c) => `- ${c.replace(/\s+/g, " ").trim().slice(0, 160)}`)
+    );
+  }
+  const framings = ["", "Use um enquadramento aproximado (detalhe) em vez de cena aberta.", "Use uma cena aberta, com ambiente amplo e luz natural."];
+  if (attempt > 1 && framings[attempt - 1]) lines.push(framings[attempt - 1]);
+  return lines;
+}
+
+/** Temas visuais das últimas capas publicadas (para não repetir composição). */
+async function getRecentBlogCovers(limit = 12): Promise<string[]> {
+  try {
+    const snapshot = await getAdminDb().collection("blog_posts").orderBy("createdAt", "desc").limit(limit).get();
+    return snapshot.docs
+      .map((doc) => {
+        const data: any = doc.data();
+        return typeof data.imageSuggestions === "string" && data.imageSuggestions.trim()
+          ? data.imageSuggestions
+          : typeof data.title === "string"
+            ? data.title
+            : "";
+      })
+      .filter(Boolean);
+  } catch (error) {
+    console.error("[Blog] não foi possível ler as capas recentes:", error);
+    return [];
+  }
+}
+
+function buildBlogImageAlt(raw: unknown, title: string, primaryKeyword: string): string {
+  const clean = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+  const base = clean || `${title}${primaryKeyword && !title.toLocaleLowerCase("pt-BR").includes(primaryKeyword.toLocaleLowerCase("pt-BR")) ? ` — ${primaryKeyword}` : ""}`;
+  return base.slice(0, 125);
+}
+
+function isBlogTopicTaken(
+  candidate: string,
+  publishedArticles: Array<{ title: string; slug: string; primaryKeyword: string; automationTopic: string }>
+): boolean {
+  const normalizedCandidate = normalizeAutomaticBlogTopic(candidate);
+  if (!normalizedCandidate) return true;
+  return publishedArticles.some((article) => {
+    const normalizedArticle = normalizeAutomaticBlogTopic(
+      [article.title, article.slug, article.primaryKeyword, article.automationTopic].join(" ")
+    );
+    if (!normalizedArticle) return false;
+    return (
+      normalizedArticle.includes(normalizedCandidate) ||
+      normalizedCandidate.includes(normalizedArticle) ||
+      calculateAutomaticTopicSimilarity(normalizedCandidate, normalizedArticle) >= 0.7
+    );
+  });
+}
+
+/** Pede à IA um tema novo (busca real no Google + calendário litúrgico), até 3 tentativas. */
+async function proposeNewBlogTopic(
+  publishedArticles: Array<{ title: string; slug: string; primaryKeyword: string; automationTopic: string }>
+): Promise<AutomaticBlogTopic | null> {
+  const { displayDate } = getBrazilDateParts();
+  const existing = publishedArticles
+    .map((a) => a.title || a.automationTopic)
+    .filter(Boolean)
+    .slice(0, 150);
+  const rejected: string[] = [];
+  const client = getGeminiClient();
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const prompt = `Você é editor de SEO de um site católico brasileiro (Manual Católico — Irmão Teófilo).
+Hoje é ${displayDate}. Proponha UM tema novo de artigo que:
+- responda a uma dúvida real que católicos brasileiros pesquisam no Google;
+- de preferência esteja ligado ao que vem nas próximas semanas no calendário litúrgico (tempos litúrgicos, solenidades, festas de Nossa Senhora e dos santos);
+- seja fiel à doutrina católica;
+- NÃO repita nem se pareça com nenhum destes artigos já publicados:
+${existing.map((t) => `  - ${t}`).join("\n") || "  (nenhum)"}
+${rejected.length ? `- também NÃO use: ${rejected.join("; ")}` : ""}
+
+Categorias possíveis: ${BLOG_CATEGORIES.join(", ")}.
+Responda somente JSON: {"topic": "tema com a palavra-chave, até 120 caracteres", "category": "uma das categorias"}`;
+
+    const response: any = await callWithRetry<any>(async () =>
+      client.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: prompt,
+        config: { responseMimeType: "application/json", temperature: 0.9 },
+      })
+    );
+    let parsed: any = null;
+    try {
+      parsed = JSON.parse(String(response.text || "{}").trim());
+    } catch {
+      parsed = null;
+    }
+    const topic = typeof parsed?.topic === "string" ? parsed.topic.replace(/\s+/g, " ").trim().slice(0, 150) : "";
+    if (topic.length >= 8 && !isBlogTopicTaken(topic, publishedArticles)) {
+      return { topic, category: normalizeBlogCategory(parsed?.category) };
+    }
+    if (topic) rejected.push(topic);
+  }
+  return null;
+}
+
 async function getAutomaticBlogTopic(): Promise<AutomaticBlogTopic> {
   const articlesSnapshot = await getAdminDb()
     .collection("blog_posts")
@@ -4543,6 +4685,15 @@ async function getAutomaticBlogTopic(): Promise<AutomaticBlogTopic> {
     return unusedTopics[
       Math.floor(Math.random() * unusedTopics.length)
     ];
+  }
+
+  // Lista fixa esgotada: a IA propõe um tema novo, pesquisado e ligado ao
+  // calendário da Igreja, que ainda não exista no site.
+  try {
+    const proposed = await proposeNewBlogTopic(publishedArticles);
+    if (proposed) return proposed;
+  } catch (error) {
+    console.error("[Blog] não foi possível propor tema novo:", error);
   }
 
   const topicLastPublication = new Map<string, number>();
@@ -4781,6 +4932,7 @@ function normalizeGeneratedBlogArticle(
             .trim()
             .slice(0, 1000)
         : `Imagem católica relacionada ao tema ${topic}.`,
+    imageAlt: buildBlogImageAlt(data.imageAlt, title, primaryKeyword),
     seoScore: {
       readability:
         isNonEmptyString(data?.seoScore?.readability)
@@ -4801,6 +4953,7 @@ async function generateOptimizedBlogArticle(
   options?: {
     bypassCache?: boolean;
     articleDate?: string;
+    recentCovers?: string[];
   }
 ): Promise<GeneratedBlogArticle> {
   const topic =
@@ -4881,7 +5034,8 @@ Retorne somente JSON válido com esta estrutura:
     }
   ],
   "schemaMarkup": "JSON-LD como texto",
-  "imageSuggestions": "Descrição da imagem recomendada",
+  "imageSuggestions": "Descrição visual da capa: cena, personagens, símbolos católicos, ambiente e luz, ligada diretamente ao tema",
+  "imageAlt": "Texto alternativo da capa (até 125 caracteres), descrevendo a imagem e contendo a palavra-chave principal",
   "seoScore": {
     "readability": "Excelente",
     "seo": "Excelente",
@@ -4916,7 +5070,8 @@ Retorne somente JSON válido com esta estrutura:
 
     normalizedArticle.imageUrl =
       await generateAndStoreBlogCover(
-        normalizedArticle
+        normalizedArticle,
+        options?.recentCovers || []
       );
 
     apiCache.set(cacheKey, normalizedArticle);
@@ -4943,7 +5098,8 @@ Retorne somente JSON válido com esta estrutura:
 
     normalizedFallback.imageUrl =
       await generateAndStoreBlogCover(
-        normalizedFallback
+        normalizedFallback,
+        options?.recentCovers || []
       );
 
     apiCache.set(cacheKey, normalizedFallback);
@@ -4957,7 +5113,8 @@ app.post("/api/generate-article", requireAdmin, async (req, res) => {
   try {
     const article = await generateOptimizedBlogArticle(
       req.body?.topic,
-      req.body?.category
+      req.body?.category,
+      { recentCovers: await getRecentBlogCovers() }
     );
 
     res.json(article);
@@ -5061,6 +5218,7 @@ app.get("/api/cron/blog-daily", async (req, res) => {
         {
           bypassCache: true,
           articleDate: displayDate,
+          recentCovers: await getRecentBlogCovers(),
         }
       );
 
@@ -5094,6 +5252,7 @@ const publishedArticleData = {
   imageUrl: generatedArticle.imageUrl,
   imageSuggestions:
     generatedArticle.imageSuggestions,
+  imageAlt: generatedArticle.imageAlt,
   metaDescription:
     generatedArticle.metaDescription,
   primaryKeyword:
@@ -5286,6 +5445,20 @@ app.use("/api", (req, res) => {
 // Cada página já chega ao Google com título, descrição, canonical e dados
 // estruturados próprios (o app React completa o resto no navegador).
 let indexHtmlTemplate: string | null = null;
+
+/** Perguntas frequentes do artigo no formato que o Google entende (FAQPage). */
+function buildFaqJsonLd(faq: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(faq)) return [];
+  const items = faq
+    .filter((item: any) => typeof item?.question === "string" && item.question.trim() && typeof item?.answer === "string" && item.answer.trim())
+    .slice(0, 10)
+    .map((item: any) => ({
+      "@type": "Question",
+      name: item.question.trim().slice(0, 300),
+      acceptedAnswer: { "@type": "Answer", text: item.answer.trim().slice(0, 2000) },
+    }));
+  return items.length ? [{ "@type": "FAQPage", mainEntity: items }] : [];
+}
 function renderPageHtml(meta: Parameters<typeof renderSeoHtml>[1]): string {
   if (!indexHtmlTemplate) indexHtmlTemplate = fs.readFileSync(path.join(distPath, "index.html"), "utf8");
   return renderSeoHtml(indexHtmlTemplate, meta);
@@ -5346,6 +5519,7 @@ app.get("*", async (req, res, next) => {
                 { "@type": "ListItem", position: 3, name: String(article.title || ""), item: url },
               ],
             },
+            ...buildFaqJsonLd(article.faq),
           ],
         },
       }));
