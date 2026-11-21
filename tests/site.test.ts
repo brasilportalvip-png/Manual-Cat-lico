@@ -216,3 +216,25 @@ test("Irmão Teófilo: Sugestões de pesquisa do Google exibidas isoladas (sem s
   assert.match(chat, /sandbox="allow-popups allow-popups-to-escape-sandbox"/);
   assert.doesNotMatch(chat, /allow-scripts|allow-same-origin/);
 });
+
+test("Chat: várias conversas — nova, abrir, excluir e migrar o histórico antigo", async () => {
+  const c = await import("../src/components/chatConversations");
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) } as unknown as Storage;
+  const msg = (id: string, role: "user" | "assistant", content: string) => ({ id, role, content, timestamp: "10:00" });
+  store.set(c.legacyHistoryKey("u1"), JSON.stringify([msg("a", "user", "Como rezar o terço?"), msg("b", "assistant", "Assim...")]));
+  let list = c.loadConversations(storage, "u1");
+  assert.equal(list.length, 1);
+  assert.equal(list[0].title, "Como rezar o terço?");
+  assert.equal(store.has(c.legacyHistoryKey("u1")), false, "histórico antigo migrado");
+  list = c.upsertConversation(list, "novo", [msg("c", "user", "Quem pode ser padrinho?")], 2_000_000_000_000);
+  assert.equal(list[0].id, "novo");
+  const same = c.upsertConversation(list, "novo", list[0].messages, 2_100_000_000_000);
+  assert.equal(same, list, "abrir sem mudar não altera a data");
+  list = c.removeConversation(list, "novo");
+  assert.equal(list.length, 1);
+  c.saveConversations(storage, "u1", list);
+  assert.equal(c.loadConversations(storage, "u1").length, 1);
+  assert.equal(c.loadConversations(storage, "outro").length, 0, "conversas separadas por usuário");
+  assert.ok(c.titleFromMessages([msg("x", "user", "a".repeat(100))]).length <= 58);
+});

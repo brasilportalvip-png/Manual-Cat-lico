@@ -52,13 +52,14 @@ export default function HomeDashboard({
         }`}
         id="hero-banner"
       >
-        <div className="mc-rays" aria-hidden="true" />
+        <div className="mc-heaven" aria-hidden="true" />
+        <div className="mc-beams" aria-hidden="true"><span /><span /><span /></div>
+        <div className="mc-sparks" aria-hidden="true"><span /><span /><span /><span /><span /><span /><span /><span /></div>
         <div className="max-w-2xl relative z-10 space-y-4">
-          <div className="mc-halo" aria-hidden="true" />
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-nature-primary text-white shadow-xs">
             <span>†</span> Manual Católico e Direção Espiritual
           </div>
-          <h2 className="font-serif text-3xl md:text-5xl font-bold tracking-tight text-nature-heading leading-tight">
+          <h2 className="mc-title-shine font-serif text-3xl md:text-5xl font-bold tracking-tight leading-tight pb-1">
             A paz de Cristo, meus irmãos!
           </h2>
           <p className="text-sm md:text-base text-nature-secondary leading-relaxed max-w-lg">
@@ -87,7 +88,7 @@ export default function HomeDashboard({
             </button>
           </div>
         </div>
-        <div className="absolute right-0 bottom-0 opacity-10 pointer-events-none text-[15rem] md:text-[22rem] font-serif leading-none select-none translate-y-12 translate-x-8">
+        <div className={`mc-cross absolute right-0 bottom-0 pointer-events-none ${isDarkMode ? "opacity-25 text-amber-200" : "opacity-15 text-amber-900"} text-[15rem] md:text-[22rem] font-serif leading-none select-none translate-y-12 translate-x-8`}>
           †
         </div>
       </section>
@@ -210,7 +211,7 @@ export default function HomeDashboard({
         
         {/* Oração do Dia Card */}
         <div 
-          className={`mc-shine border rounded-2xl p-6 transition-all shadow-xs lg:col-span-2 flex flex-col justify-between ${
+          className={`mc-shine mc-gold-border border rounded-2xl p-6 transition-all shadow-xs lg:col-span-2 flex flex-col justify-between ${
             isDarkMode ? "bg-stone-900 border-stone-800" : "bg-[#F1EDE4] border-nature-border/60"
           }`}
           id="dashboard-prayer-card"

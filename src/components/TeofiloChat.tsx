@@ -1,5 +1,15 @@
 import React, { useState, useRef, useEffect } from "react";
 import ChatMarkdown from "./ChatMarkdown";
+import {
+  Conversation,
+  currentConversationKey,
+  formatConversationDate,
+  loadConversations,
+  newConversationId,
+  removeConversation,
+  saveConversations,
+  upsertConversation,
+} from "./chatConversations";
 import { buildSuggestionsDocument } from "../../lib/teofilo";
 import {
   Send,
@@ -8,6 +18,9 @@ import {
   BookOpen,
   Heart,
   Trash2,
+  Plus,
+  History,
+  X,
   Shield,
   AlertCircle,
 } from "lucide-react";
@@ -51,57 +64,74 @@ export default function TeofiloChat({
 
 
 
-const getChatStorageKey = () => {
-  const userId = auth.currentUser?.uid;
+const userId = auth.currentUser?.uid || null;
+const [conversations, setConversations] = useState<Conversation[]>([]);
+const [currentId, setCurrentId] = useState<string>(() => newConversationId());
+const [showConversations, setShowConversations] = useState(false);
+const loadedForRef = useRef<string | null | undefined>(undefined);
+const justLoadedRef = useRef(false);
 
-  return userId
-    ? `teofilo_chat_history_${userId}`
-    : "teofilo_chat_history_guest";
-};
-
-// Carrega o histórico do usuário autenticado
+// Carrega as conversas do usuário (e migra o histórico antigo, se houver)
 useEffect(() => {
-  const storageKey = getChatStorageKey();
-  const saved = localStorage.getItem(storageKey);
-
-  if (!saved) {
+  const list = loadConversations(localStorage, userId);
+  const savedCurrent = localStorage.getItem(currentConversationKey(userId));
+  const current = list.find((c) => c.id === savedCurrent) || list[0];
+  setConversations(list);
+  if (current) {
+    setCurrentId(current.id);
+    setMessages(current.messages);
+  } else {
+    setCurrentId(newConversationId());
     setMessages([]);
+  }
+  loadedForRef.current = userId;
+  justLoadedRef.current = true;
+}, [userId]);
+
+// Salva a conversa atual sempre que ela muda
+useEffect(() => {
+  if (loadedForRef.current !== userId) return;
+  // No mesmo ciclo da troca de usuário as mensagens ainda são as antigas: não grava.
+  if (justLoadedRef.current) {
+    justLoadedRef.current = false;
     return;
   }
+  setConversations((previous) => {
+    const next = upsertConversation(previous, currentId, messages);
+    saveConversations(localStorage, userId, next);
+    return next;
+  });
+  localStorage.setItem(currentConversationKey(userId), currentId);
+}, [messages, currentId, userId]);
 
-  try {
-    const parsedMessages = JSON.parse(saved);
+const startNewConversation = () => {
+  if (isLoading) return;
+  setCurrentId(newConversationId());
+  setMessages([]);
+  setInput("");
+  setError(null);
+  setShowConversations(false);
+};
 
-    if (Array.isArray(parsedMessages)) {
-      setMessages(parsedMessages);
-    } else {
-      setMessages([]);
-      localStorage.removeItem(storageKey);
-    }
-  } catch (error) {
-    console.error(
-      "Erro ao carregar histórico do chat:",
-      error
-    );
+const openConversation = (conversation: Conversation) => {
+  if (isLoading) return;
+  setCurrentId(conversation.id);
+  setMessages(conversation.messages);
+  setError(null);
+  setShowConversations(false);
+};
 
+const deleteConversation = (conversation: Conversation) => {
+  if (isLoading) return;
+  if (!window.confirm(`Excluir a conversa "${conversation.title}"? Esta ação não pode ser desfeita.`)) return;
+  const next = removeConversation(conversations, conversation.id);
+  setConversations(next);
+  saveConversations(localStorage, userId, next);
+  if (conversation.id === currentId) {
+    setCurrentId(newConversationId());
     setMessages([]);
-    localStorage.removeItem(storageKey);
   }
-}, [auth.currentUser?.uid]);
-
-// Salva o histórico separadamente para cada usuário
-useEffect(() => {
-  const storageKey = getChatStorageKey();
-
-  if (messages.length > 0) {
-    localStorage.setItem(
-      storageKey,
-      JSON.stringify(messages)
-    );
-  } else {
-    localStorage.removeItem(storageKey);
-  }
-}, [messages, auth.currentUser?.uid]);
+};
 
 
 
@@ -294,60 +324,131 @@ setMessages((previousMessages) => [
 
 
   const clearChat = () => {
-  if (
-    window.confirm(
-      "Deseja limpar todo o histórico de conversa com o Irmão Teófilo?"
-    )
-  ) {
-    const storageKey = getChatStorageKey();
-
+    if (isLoading || messages.length === 0) return;
+    if (!window.confirm("Apagar esta conversa com o Irmão Teófilo? Esta ação não pode ser desfeita.")) return;
+    const next = removeConversation(conversations, currentId);
+    setConversations(next);
+    saveConversations(localStorage, userId, next);
+    setCurrentId(newConversationId());
     setMessages([]);
-    localStorage.removeItem(storageKey);
-  }
-};
+    setError(null);
+  };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-180px)] w-full bg-white rounded-2xl border border-nature-border shadow-sm overflow-hidden" id="chat-section">
+    <div className="flex flex-col h-[calc(100dvh-110px)] min-h-[520px] md:h-[calc(100vh-180px)] w-full bg-white rounded-2xl border border-nature-border shadow-sm overflow-hidden" id="chat-section">
       {/* Chat Header */}
-      <div className="flex justify-between items-center px-6 py-4 bg-nature-sidebar border-b border-nature-border" id="chat-header">
+      <div className="flex justify-between items-center gap-2 px-4 sm:px-6 py-3 sm:py-4 bg-nature-sidebar border-b border-nature-border" id="chat-header">
         <div className="flex items-center gap-3">
           <img
   src="/images/irmao-teofilo-avatar.webp"
   alt="Irmão Teófilo"
-  className="w-14 h-14 rounded-full object-cover border-2 border-amber-500 shadow-lg"
+  className="w-11 h-11 sm:w-14 sm:h-14 shrink-0 rounded-full object-cover border-2 border-amber-500 shadow-lg"
 />
           <div>
-            <h2 className="font-serif font-bold text-nature-heading text-lg flex items-center gap-2">
-              Conversar com Irmão Teófilo
+            <h2 className="font-serif font-bold text-nature-heading text-base sm:text-lg flex items-center gap-2 leading-tight">
+              <span className="sm:hidden">Irmão Teófilo</span>
+              <span className="hidden sm:inline">Conversar com Irmão Teófilo</span>
               <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse"></span>
             </h2>
-            <p className="text-xs text-nature-secondary font-medium">Conselheiro de Fé & Doutrina</p>
+            <p className="hidden sm:block text-xs text-nature-secondary font-medium">Conselheiro de Fé & Doutrina</p>
           </div>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-4 shrink-0">
           
 
 
 
 
 
-          {messages.length > 0 && (
+          <div className="flex items-center gap-1.5 sm:gap-2" id="chat-actions">
             <button
-              onClick={clearChat}
-              className="p-2 text-nature-muted hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-              title="Limpar Conversa"
-              id="clear-chat-btn"
+              onClick={startNewConversation}
+              disabled={isLoading}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-bold bg-nature-primary text-white hover:bg-nature-heading transition-colors cursor-pointer disabled:opacity-50"
+              title="Nova conversa"
+              id="new-chat-btn"
             >
-              <Trash2 className="w-4 h-4" />
+              <Plus className="w-4 h-4" />
+              <span className="hidden sm:inline">Nova conversa</span>
             </button>
-          )}
+            <button
+              onClick={() => setShowConversations((open) => !open)}
+              className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                showConversations ? "bg-white border-nature-primary text-nature-primary" : "bg-white/70 border-nature-border text-nature-secondary hover:text-nature-primary"
+              }`}
+              title="Minhas conversas"
+              aria-expanded={showConversations}
+              id="history-chat-btn"
+            >
+              <History className="w-4 h-4" />
+              <span className="hidden sm:inline">Conversas</span>
+              {conversations.length > 0 && (
+                <span className="min-w-4 h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] leading-4 text-center">
+                  {conversations.length}
+                </span>
+              )}
+            </button>
+            {messages.length > 0 && (
+              <button
+                onClick={clearChat}
+                disabled={isLoading}
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-bold border border-red-200 text-red-700 bg-white/70 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
+                title="Apagar esta conversa"
+                id="clear-chat-btn"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span className="hidden sm:inline">Apagar</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
+      {showConversations && (
+        <div className="border-b border-nature-border bg-[#FBFAF6] max-h-[45%] overflow-y-auto" id="conversations-panel">
+          <div className="flex items-center justify-between px-4 sm:px-6 py-3 sticky top-0 bg-[#FBFAF6] border-b border-nature-border/60">
+            <span className="text-[11px] font-bold uppercase tracking-widest text-nature-muted">Minhas conversas</span>
+            <button onClick={() => setShowConversations(false)} className="p-1 rounded-md text-nature-muted hover:text-nature-primary cursor-pointer" title="Fechar">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {conversations.length === 0 ? (
+            <p className="px-4 sm:px-6 py-4 text-sm text-nature-secondary">Nenhuma conversa salva ainda. Faça uma pergunta ao Irmão Teófilo para começar.</p>
+          ) : (
+            <ul className="divide-y divide-nature-border/60">
+              {conversations.map((conversation) => (
+                <li key={conversation.id} className={`flex items-center gap-2 px-4 sm:px-6 py-2.5 ${conversation.id === currentId ? "bg-amber-50" : ""}`}>
+                  <button
+                    onClick={() => openConversation(conversation)}
+                    disabled={isLoading}
+                    className="flex-1 min-w-0 text-left cursor-pointer disabled:opacity-50"
+                    title="Abrir conversa"
+                  >
+                    <span className="block text-sm font-semibold text-nature-heading truncate">{conversation.title}</span>
+                    <span className="block text-[11px] text-nature-muted">
+                      {formatConversationDate(conversation.updatedAt)} · {conversation.messages.length} mensagens
+                      {conversation.id === currentId ? " · aberta" : ""}
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => deleteConversation(conversation)}
+                    disabled={isLoading}
+                    className="p-2 rounded-lg text-nature-muted hover:text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-50"
+                    title="Excluir conversa"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {/* Main Chat Feed */}
-      <div className="flex-1 overflow-y-auto p-6 bg-[#FBFBFA] space-y-6" id="chat-feed">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#FBFBFA] space-y-6" id="chat-feed">
         {messages.length === 0 ? (
-          <div className="h-full flex flex-col justify-center items-center text-center max-w-lg mx-auto py-8 animate-fade-in" id="welcome-chat-screen">
+          <div className="min-h-full flex flex-col justify-center items-center text-center max-w-lg mx-auto py-4 sm:py-8 animate-fade-in" id="welcome-chat-screen">
             <img
   src="/images/irmao-teofilo-avatar.webp"
   alt="Irmão Teófilo"
