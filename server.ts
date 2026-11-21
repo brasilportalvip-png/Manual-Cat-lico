@@ -23,6 +23,19 @@ import {
 } from "./security";
 
 import { validateMercadoPagoWebhook } from "./mercadopago-webhook-security";
+import fs from "node:fs";
+import { brazilDateKey, cleanText, normalizeOfficialLiturgy } from "./lib/liturgia";
+import { renderSeoHtml } from "./lib/seoHtml";
+import {
+  ARTICLE_PREFIX,
+  CONTACT_EMAIL,
+  OG_IMAGE,
+  PAGE_META,
+  SITEMAP_PAGES,
+  SITE_NAME,
+  SITE_URL,
+  tabFromPath,
+} from "./src/site/routes";
 
 
 
@@ -493,7 +506,8 @@ async function generateAndStoreBlogCover(
 
   const response = await callWithRetry(async () => {
     return client.models.generateContent({
-      model: "gemini-3.1-flash-image",
+      // gemini-3.1-flash-image foi desligado pelo Google em 29/10/2026; substituto oficial: Nano Banana 2.1.
+      model: process.env.GEMINI_IMAGE_MODEL || "gemini-nano-banana-2.1",
       contents: imagePrompt,
       config: {
         responseModalities: ["IMAGE"],
@@ -1318,14 +1332,39 @@ applyCoreSecurity(app, {
 async function startServer() {
 
 
-app.get("/sitemap.xml", (req, res) => {
-  res.type("application/xml");
-  res.sendFile(path.resolve(process.cwd(), "dist", "sitemap.xml"));
+// Sitemap automático: páginas do site + todos os artigos publicados do Blog.
+app.get("/sitemap.xml", async (req, res) => {
+  const xmlEscape = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const today = new Date().toISOString().slice(0, 10);
+  const entries: string[] = SITEMAP_PAGES.map((page) =>
+    `  <url><loc>${SITE_URL}${page.path === "/" ? "/" : page.path}</loc><lastmod>${today}</lastmod><changefreq>${page.changefreq}</changefreq><priority>${page.priority}</priority></url>`
+  );
+  try {
+    const snapshot = await getAdminDb().collection("blog_posts").where("status", "==", "published").get();
+    for (const doc of snapshot.docs) {
+      const article: any = doc.data();
+      if (article.isPublished !== true || typeof article.slug !== "string" || !article.slug.trim()) continue;
+      const stamp = article.updatedAt?.toDate?.() || article.publishedAt?.toDate?.() || (article.date ? new Date(article.date) : null);
+      const lastmod = stamp && !Number.isNaN(stamp.getTime()) ? stamp.toISOString().slice(0, 10) : today;
+      const image = typeof article.imageUrl === "string" && /^https:\/\//.test(article.imageUrl)
+        ? `<image:image><image:loc>${xmlEscape(article.imageUrl)}</image:loc></image:image>`
+        : "";
+      entries.push(`  <url><loc>${SITE_URL}${ARTICLE_PREFIX}${encodeURIComponent(article.slug.trim())}</loc><lastmod>${lastmod}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority>${image}</url>`);
+    }
+  } catch (error) {
+    console.error("[Sitemap] não foi possível listar os artigos:", error);
+  }
+  res.set("Cache-Control", "public, max-age=0, s-maxage=3600");
+  res.type("application/xml").send(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${entries.join("\n")}\n</urlset>\n`
+  );
 });
 
 app.get("/robots.txt", (req, res) => {
-  res.type("text/plain");
-  res.sendFile(path.resolve(process.cwd(), "dist", "robots.txt"));
+  res.set("Cache-Control", "public, max-age=0, s-maxage=86400");
+  res.type("text/plain").send(
+    ["User-agent: *", "Allow: /", "Disallow: /api/", "Disallow: /admin", "Disallow: /perfil", "", `Sitemap: ${SITE_URL}/sitemap.xml`, ""].join("\n")
+  );
 });
 
 
@@ -2556,6 +2595,8 @@ if (lastMessage.role !== "user") {
             config: {
               systemInstruction: SYSTEM_INSTRUCTION,
               temperature: 0.7,
+              // Busca do Google: respostas com dados reais e atuais (paróquias, padres, catedrais, notícias da Igreja).
+              tools: [{ googleSearch: {} }],
             },
             history,
           });
@@ -2683,7 +2724,9 @@ app.post("/api/santo-do-dia", async (req, res) => {
   let dateObj: Date;
 
   if (rawDate === undefined || rawDate === null || rawDate === "") {
-    const now = new Date();
+    // "Hoje" no horário de Brasília (o servidor roda em UTC).
+    const [bY, bM, bD] = brazilDateKey().split("-").map(Number);
+    const now = new Date(bY, bM - 1, bD, 12, 0, 0);
 
     dateKey = [
       now.getFullYear(),
@@ -2821,168 +2864,141 @@ Gere um JSON puro e válido, sem marcações markdown externas.`;
 
 
 // 3. Liturgia Diária (Daily Liturgy) Endpoint
-app.post("/api/liturgia", async (req, res) => {
-  const rawDate = req.body?.date;
-
-  if (
-    typeof rawDate !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)
-  ) {
-    res.status(400).json({
-      error: "A data deve estar no formato AAAA-MM-DD.",
-    });
-    return;
+// ---------------------------------------------------------------------------
+// LITURGIA DIÁRIA — leituras OFICIAIS (texto da CNBB via API pública Liturgia Diária).
+// A IA NUNCA inventa leitura: ela escreve apenas a reflexão, a partir dos textos reais.
+// Cache: memória da instância + Firestore (liturgia_cache/AAAA-MM-DD). O cron diário
+// pré-carrega os próximos 7 dias, então o site segue funcionando se a fonte cair.
+// ---------------------------------------------------------------------------
+const LITURGIA_API_BASE = "https://liturgia.up.railway.app/v2/";
+const LITURGIA_CNBB_URL = "https://liturgiadiaria.edicoescnbb.com.br/";
+async function fetchOfficialLiturgy(dateKey: string): Promise<any | null> {
+  const [year, month, day] = dateKey.split("-");
+  const url = `${LITURGIA_API_BASE}?dia=${day}&mes=${month}&ano=${year}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(9000), headers: { Accept: "application/json" } });
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const raw: any = await response.json();
+      const normalized = normalizeOfficialLiturgy(raw, dateKey, LITURGIA_CNBB_URL);
+      if (!normalized) throw new Error("Resposta incompleta da fonte de liturgia.");
+      return normalized;
+    } catch (error) {
+      console.error(`[Liturgia] falha na fonte (${dateKey}, tentativa ${attempt + 1}):`, error);
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 700));
+    }
   }
+  return null;
+}
 
-  const [year, month, day] = rawDate.split("-").map(Number);
-
-  const dateObj = new Date(
-    year,
-    month - 1,
-    day,
-    12,
-    0,
-    0
-  );
-
-  const isValidDate =
-    dateObj.getFullYear() === year &&
-    dateObj.getMonth() === month - 1 &&
-    dateObj.getDate() === day;
-
-  if (!isValidDate) {
-    res.status(400).json({
-      error: "A data informada não existe.",
-    });
-    return;
-  }
-
-  const cacheKey = `liturgia-${rawDate}`;
-
-  if (apiCache.has(cacheKey)) {
-    console.log(
-      `[Cache] Serving Liturgia Diária for key: ${cacheKey}`
+/** Reflexão do Irmão Teófilo baseada SOMENTE nas leituras reais do dia. */
+async function writeLiturgyReflection(liturgy: any): Promise<string> {
+  try {
+    const client = getGeminiClient();
+    const prompt = `Você é o Irmão Teófilo, um irmão leigo católico, fiel ao Magistério da Igreja.
+Escreva uma reflexão espiritual curta (2 parágrafos, em português do Brasil) para o dia "${liturgy.diaLiturgico}".
+Baseie-se SOMENTE nestas leituras oficiais; não cite outros textos bíblicos como se fossem do dia.
+Primeira leitura (${liturgy.primeiraLeitura.referencia}): ${liturgy.primeiraLeitura.texto.slice(0, 1800)}
+Salmo (${liturgy.salmo.referencia}) — refrão: ${liturgy.salmo["refrão"]}
+${liturgy.segundaLeitura ? `Segunda leitura (${liturgy.segundaLeitura.referencia}): ${liturgy.segundaLeitura.texto.slice(0, 1500)}\n` : ""}Evangelho (${liturgy.evangelho.referencia}): ${liturgy.evangelho.texto.slice(0, 2200)}
+Responda só com o texto da reflexão, sem título e sem markdown.`;
+    const response: any = await callWithRetry<any>(() =>
+      client.models.generateContent({ model: "gemini-3.5-flash", contents: prompt, config: { temperature: 0.5 } })
     );
+    return cleanText(response.text || "");
+  } catch (error) {
+    console.error("[Liturgia] não foi possível escrever a reflexão:", error);
+    return "";
+  }
+}
 
-    res.json(apiCache.get(cacheKey));
+/** Busca no cache (memória → Firestore) ou na fonte oficial; grava no Firestore. */
+async function getLiturgyForDate(dateKey: string): Promise<any | null> {
+  const cacheKey = `liturgia-v2-${dateKey}`;
+  if (apiCache.has(cacheKey)) return apiCache.get(cacheKey);
+
+  const ref = getAdminDb().collection("liturgia_cache").doc(dateKey);
+  try {
+    const snap = await ref.get();
+    const cached = snap.exists ? snap.data() : null;
+    if (cached?.evangelho?.texto) {
+      if (!cached.reflexao) {
+        cached.reflexao = await writeLiturgyReflection(cached);
+        if (cached.reflexao) await ref.set({ reflexao: cached.reflexao }, { merge: true }).catch(() => undefined);
+      }
+      apiCache.set(cacheKey, cached);
+      return cached;
+    }
+  } catch (error) {
+    console.error("[Liturgia] falha ao ler o cache no Firestore:", error);
+  }
+
+  const official = await fetchOfficialLiturgy(dateKey);
+  if (!official) return null;
+  official.reflexao = await writeLiturgyReflection(official);
+  await ref.set({ ...official, savedAt: new Date().toISOString() }).catch((error: unknown) =>
+    console.error("[Liturgia] falha ao salvar no Firestore:", error)
+  );
+  apiCache.set(cacheKey, official);
+  return official;
+}
+
+app.post("/api/liturgia", async (req, res) => {
+  const rawDate = typeof req.body?.date === "string" && req.body.date ? req.body.date : brazilDateKey();
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+    res.status(400).json({ error: "A data deve estar no formato AAAA-MM-DD." });
+    return;
+  }
+  const [year, month, day] = rawDate.split("-").map(Number);
+  const dateObj = new Date(year, month - 1, day, 12, 0, 0);
+  if (dateObj.getFullYear() !== year || dateObj.getMonth() !== month - 1 || dateObj.getDate() !== day) {
+    res.status(400).json({ error: "A data informada não existe." });
     return;
   }
 
   try {
-    const prompt = `Gere a estrutura da Liturgia Diária Católica para o dia: ${dateObj.toLocaleDateString(
-      "pt-BR"
-    )}.
-
-Retorne em formato JSON contendo os seguintes campos exatamente:
-{
-  "diaLiturgico": "ex: Quarta-feira da 14ª Semana do Tempo Comum",
-  "cor": "Verde" | "Branco" | "Roxo" | "Vermelho" | "Rosa" | "Preto",
-  "tempo": "Tempo Comum" | "Advento" | "Natal" | "Quaresma" | "Páscoa",
-  "primeiraLeitura": {
-    "referencia": "ex: Am 5, 14-15.21-24",
-    "texto": "O texto completo ou resumo fiel da primeira leitura..."
-  },
-  "salmo": {
-    "referencia": "ex: Sl 49 (50)",
-    "refrão": "ex: A quem procede retamente, enviarei a salvação de Deus.",
-    "texto": "As estrofes principais do salmo..."
-  },
-  "evangelho": {
-    "referencia": "ex: Mt 8, 28-34",
-    "texto": "O texto completo ou resumo fiel do Evangelho do dia..."
-  },
-  "reflexao": "Uma breve homilia ou reflexão espiritual de 2 parágrafos conectando as leituras do dia com a nossa vida prática."
-}
-
-Gere um JSON puro e válido, sem marcações markdown externas.`;
-
-    const client = getGeminiClient();
-
-    const response = await callWithRetry(async () => {
-      return client.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          temperature: 0.2,
-        },
+    const liturgy = await getLiturgyForDate(rawDate);
+    if (!liturgy) {
+      res.status(503).json({
+        error: "As leituras oficiais deste dia estão indisponíveis no momento. Tente novamente em instantes ou consulte a Liturgia Diária da CNBB.",
+        cnbbUrl: LITURGIA_CNBB_URL,
       });
-    });
-
-    const contentText = response.text || "{}";
-    const data = JSON.parse(contentText.trim());
-
-    const allowedColors = [
-      "Verde",
-      "Branco",
-      "Roxo",
-      "Vermelho",
-      "Rosa",
-      "Preto",
-    ];
-
-    const allowedTimes = [
-      "Tempo Comum",
-      "Advento",
-      "Natal",
-      "Quaresma",
-      "Páscoa",
-    ];
-
-    if (
-      !data ||
-      typeof data.diaLiturgico !== "string" ||
-      !data.diaLiturgico.trim() ||
-      typeof data.cor !== "string" ||
-      !allowedColors.includes(data.cor) ||
-      typeof data.tempo !== "string" ||
-      !allowedTimes.includes(data.tempo) ||
-      typeof data.primeiraLeitura?.referencia !== "string" ||
-      !data.primeiraLeitura.referencia.trim() ||
-      typeof data.primeiraLeitura?.texto !== "string" ||
-      !data.primeiraLeitura.texto.trim() ||
-      typeof data.salmo?.referencia !== "string" ||
-      !data.salmo.referencia.trim() ||
-      typeof data.salmo?.refrão !== "string" ||
-      !data.salmo.refrão.trim() ||
-      typeof data.salmo?.texto !== "string" ||
-      !data.salmo.texto.trim() ||
-      typeof data.evangelho?.referencia !== "string" ||
-      !data.evangelho.referencia.trim() ||
-      typeof data.evangelho?.texto !== "string" ||
-      !data.evangelho.texto.trim() ||
-      typeof data.reflexao !== "string" ||
-      !data.reflexao.trim()
-    ) {
-      throw new Error(
-        "A inteligência artificial devolveu dados incompletos ou inválidos da Liturgia."
-      );
+      return;
     }
-
-    apiCache.set(cacheKey, data);
-    res.json(data);
-  } catch (error: unknown) {
-    console.error(
-      "Erro ao obter Liturgia do Dia, usando fallback:",
-      error
-    );
-
-    const fallbackData = getFallbackLiturgia(dateObj);
-
-    apiCache.set(cacheKey, fallbackData);
-    res.json(fallbackData);
+    res.json(liturgy);
+  } catch (error) {
+    console.error("[Liturgia] erro inesperado:", error);
+    res.status(503).json({
+      error: "As leituras oficiais estão indisponíveis no momento. Consulte a Liturgia Diária da CNBB.",
+      cnbbUrl: LITURGIA_CNBB_URL,
+    });
   }
 });
 
+// Pré-carrega a liturgia de hoje e dos próximos 6 dias (chamado pelo cron da Vercel).
+app.get("/api/cron/liturgia", async (req, res) => {
+  const secret = process.env.CRON_SECRET?.trim();
+  const received = Buffer.from(typeof req.headers.authorization === "string" ? req.headers.authorization.trim() : "");
+  const expected = Buffer.from(`Bearer ${secret || ""}`);
+  if (!secret || received.length !== expected.length || !crypto.timingSafeEqual(received, expected)) {
+    res.status(401).json({ success: false, error: "Acesso não autorizado." });
+    return;
+  }
+  const results: Record<string, string> = {};
+  for (let i = 0; i < 7; i++) {
+    const key = brazilDateKey(i);
+    try {
+      results[key] = (await getLiturgyForDate(key)) ? "ok" : "indisponivel";
+    } catch {
+      results[key] = "erro";
+    }
+  }
+  res.json({ success: true, results });
+});
 
-
-
-
-
-  
-  
-  
-  // 4. Guia de Estudos e Perguntas Sugeridas do Catecismo / Bíblia
+// 4. Guia de Estudos e Perguntas Sugeridas do Catecismo / Bíblia
   
 
 
@@ -4948,7 +4964,7 @@ Retorne somente JSON válido com esta estrutura:
 }
 
 // Geração manual usada pelo Painel Administrativo.
-app.post("/api/generate-article", async (req, res) => {
+app.post("/api/generate-article", requireAdmin, async (req, res) => {
   try {
     const article = await generateOptimizedBlogArticle(
       req.body?.topic,
@@ -5278,12 +5294,104 @@ app.use("/api", (req, res) => {
 });
 
 
-app.get("*", (req, res, next) => {
+// Cada página já chega ao Google com título, descrição, canonical e dados
+// estruturados próprios (o app React completa o resto no navegador).
+let indexHtmlTemplate: string | null = null;
+function renderPageHtml(meta: Parameters<typeof renderSeoHtml>[1]): string {
+  if (!indexHtmlTemplate) indexHtmlTemplate = fs.readFileSync(path.join(distPath, "index.html"), "utf8");
+  return renderSeoHtml(indexHtmlTemplate, meta);
+}
+
+app.get("*", async (req, res, next) => {
   if (req.path.startsWith("/api/")) {
     return next();
   }
 
-  res.sendFile(path.join(distPath, "index.html"));
+  try {
+    const path0 = req.path.replace(/\/+$/, "") || "/";
+    const { tab, slug } = tabFromPath(path0);
+
+    if (tab === "blog" && slug) {
+      const snapshot = await getAdminDb()
+        .collection("blog_posts")
+        .where("slug", "==", slug)
+        .where("status", "==", "published")
+        .where("isPublished", "==", true)
+        .limit(1)
+        .get();
+      const article: any = snapshot.empty ? null : snapshot.docs[0].data();
+      if (!article) {
+        res.status(404).send(renderPageHtml({ ...PAGE_META["/404"], url: `${SITE_URL}${path0}`, noindex: true }));
+        return;
+      }
+      const url = `${SITE_URL}${ARTICLE_PREFIX}${encodeURIComponent(slug)}`;
+      const description = String(article.metaDescription || article.summary || "").slice(0, 300);
+      const published = article.publishedAt?.toDate?.()?.toISOString?.() || article.date || undefined;
+      const image = typeof article.imageUrl === "string" && /^https:\/\//.test(article.imageUrl) ? article.imageUrl : OG_IMAGE;
+      res.send(renderPageHtml({
+        title: `${article.title} | ${SITE_NAME}`,
+        description,
+        url,
+        image,
+        type: "article",
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@graph": [
+            {
+              "@type": "Article",
+              headline: String(article.title || "").slice(0, 110),
+              description,
+              image: [image],
+              datePublished: published,
+              dateModified: article.updatedAt?.toDate?.()?.toISOString?.() || published,
+              author: { "@type": "Person", name: article.author || "Irmão Teófilo" },
+              publisher: { "@type": "Organization", name: SITE_NAME, logo: { "@type": "ImageObject", url: `${SITE_URL}/images/icon-512.png` } },
+              mainEntityOfPage: url,
+              inLanguage: "pt-BR",
+            },
+            {
+              "@type": "BreadcrumbList",
+              itemListElement: [
+                { "@type": "ListItem", position: 1, name: "Início", item: `${SITE_URL}/` },
+                { "@type": "ListItem", position: 2, name: "Artigos", item: `${SITE_URL}/blog` },
+                { "@type": "ListItem", position: 3, name: String(article.title || ""), item: url },
+              ],
+            },
+          ],
+        },
+      }));
+      return;
+    }
+
+    const meta = PAGE_META[path0];
+    if (!meta || tab === "naoencontrado") {
+      res.status(404).send(renderPageHtml({ ...PAGE_META["/404"], url: `${SITE_URL}${path0}`, noindex: true }));
+      return;
+    }
+    res.send(renderPageHtml({
+      ...meta,
+      url: `${SITE_URL}${path0 === "/" ? "/" : path0}`,
+      jsonLd: path0 === "/"
+        ? {
+            "@context": "https://schema.org",
+            "@graph": [
+              { "@type": "WebSite", name: SITE_NAME, url: `${SITE_URL}/`, inLanguage: "pt-BR" },
+              { "@type": "Organization", name: SITE_NAME, url: `${SITE_URL}/`, logo: `${SITE_URL}/images/icon-512.png`, email: CONTACT_EMAIL },
+            ],
+          }
+        : {
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            itemListElement: [
+              { "@type": "ListItem", position: 1, name: "Início", item: `${SITE_URL}/` },
+              { "@type": "ListItem", position: 2, name: meta.title.split(" | ")[0].split(" — ")[0], item: `${SITE_URL}${path0}` },
+            ],
+          },
+    }));
+  } catch (error) {
+    console.error("[SEO] falha ao montar a página, enviando o app padrão:", error);
+    res.sendFile(path.join(distPath, "index.html"));
+  }
 });
 
     

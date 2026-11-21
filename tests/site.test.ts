@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { PAGE_META, SITEMAP_PAGES, TAB_ROUTES, tabFromPath } from "../src/site/routes";
+import { brazilDateKey, liturgicalSeason, normalizeOfficialLiturgy } from "../lib/liturgia";
+import { renderSeoHtml } from "../lib/seoHtml";
+
+const read = (f: string) => fs.readFileSync(f, "utf8");
+
+// ---------------------------------------------------------------- Rotas e SEO
+test("cada seção tem endereço próprio e o endereço abre a seção certa", () => {
+  assert.equal(tabFromPath("/").tab, "home");
+  assert.equal(tabFromPath("/liturgia").tab, "liturgia");
+  assert.equal(tabFromPath("/santo-do-dia/").tab, "santo");
+  assert.equal(tabFromPath("/privacidade").tab, "privacidade");
+  assert.deepEqual(tabFromPath("/artigos/sao-jose-operario"), { tab: "blog", slug: "sao-jose-operario" });
+  assert.equal(tabFromPath("/qualquer-coisa").tab, "naoencontrado");
+  for (const [tab, route] of Object.entries(TAB_ROUTES)) {
+    assert.equal(tabFromPath(route).tab, tab, route);
+    assert.ok(PAGE_META[route], `faltou título/descrição para ${route}`);
+  }
+});
+
+test("sitemap tem as páginas públicas e nunca as privadas", () => {
+  const paths = SITEMAP_PAGES.map((p) => p.path);
+  for (const p of ["/", "/liturgia", "/santo-do-dia", "/oracoes", "/estudos", "/blog", "/privacidade", "/termos", "/cookies"]) assert.ok(paths.includes(p), p);
+  for (const p of ["/admin", "/perfil", "/404"]) assert.ok(!paths.includes(p), p);
+  for (const p of paths) assert.ok(!PAGE_META[p].noindex, p);
+});
+
+test("HTML de cada página sai com título, descrição, canonical e Open Graph próprios (sem duplicar)", () => {
+  const html = renderSeoHtml(read("index.html"), {
+    title: "Liturgia Diária de Hoje",
+    description: "Leituras oficiais & reflexão",
+    url: "https://manual-cat-lico.vercel.app/liturgia",
+    jsonLd: { "@type": "BreadcrumbList", name: "</script><b>" },
+  });
+  assert.equal((html.match(/<title>/g) || []).length, 1);
+  assert.match(html, /<title>Liturgia Diária de Hoje<\/title>/);
+  assert.equal((html.match(/name="description"/g) || []).length, 1);
+  assert.equal((html.match(/rel="canonical"/g) || []).length, 1);
+  assert.match(html, /<link rel="canonical" href="https:\/\/manual-cat-lico\.vercel\.app\/liturgia" \/>/);
+  assert.equal((html.match(/property="og:image"/g) || []).length, 1);
+  assert.equal((html.match(/name="twitter:card"/g) || []).length, 1);
+  assert.match(html, /Leituras oficiais &amp; reflexão/);
+  assert.ok(!html.includes("</script><b>"), "JSON-LD não pode quebrar o HTML");
+  assert.match(html, /google-site-verification/); // o resto do head continua
+  assert.match(html, /adsbygoogle/);
+});
+
+test("página 404 sai com noindex", () => {
+  const html = renderSeoHtml(read("index.html"), { ...PAGE_META["/404"], url: "https://x/404", noindex: true });
+  assert.match(html, /<meta name="robots" content="noindex, follow" \/>/);
+});
+
+// ---------------------------------------------------------------- Liturgia
+const sample = {
+  data: "22/11/2026",
+  liturgia: "Nosso Senhor Jesus Cristo, Rei do Universo",
+  cor: "Branco",
+  leituras: {
+    primeiraLeitura: [{ referencia: "Ez 34,11-12.15-17", titulo: "Leitura da Profecia de Ezequiel", texto: "Assim diz o Senhor Deus...\r\n\n\n\nPalavra do Senhor." }],
+    salmo: [{ referencia: "Sl 22(23)", refrao: "O Senhor é o pastor que me conduz", texto: "O Senhor é o pastor que me conduz..." }],
+    segundaLeitura: [{ referencia: "1Cor 15,20-26.28", titulo: "Leitura da Primeira Carta de São Paulo", texto: "Irmãos: Cristo ressuscitou..." }],
+    evangelho: [{ referencia: "Mt 25,31-46", titulo: "Proclamação do Evangelho", texto: "Naquele tempo, disse Jesus..." }],
+  },
+};
+
+test("liturgia: leituras oficiais convertidas sem inventar nada", () => {
+  const out = normalizeOfficialLiturgy(sample, "2026-11-22", "https://cnbb");
+  assert.equal(out.diaLiturgico, "Nosso Senhor Jesus Cristo, Rei do Universo");
+  assert.equal(out.cor, "Branco");
+  assert.equal(out.primeiraLeitura.referencia, "Ez 34,11-12.15-17");
+  assert.equal(out.primeiraLeitura.texto, "Assim diz o Senhor Deus...\n\nPalavra do Senhor.");
+  assert.equal(out.salmo["refrão"], "O Senhor é o pastor que me conduz");
+  assert.equal(out.segundaLeitura.referencia, "1Cor 15,20-26.28");
+  assert.equal(out.evangelho.referencia, "Mt 25,31-46");
+  assert.deepEqual(out.fonte, { nome: "Liturgia Diária – CNBB", url: "https://cnbb" });
+});
+
+test("liturgia: dia de semana sem segunda leitura e resposta incompleta vira 'indisponível'", () => {
+  const weekday = { ...sample, leituras: { ...sample.leituras, segundaLeitura: [] } };
+  assert.equal(normalizeOfficialLiturgy(weekday, "2026-11-23", "u").segundaLeitura, undefined);
+  assert.equal(normalizeOfficialLiturgy({ ...sample, leituras: { ...sample.leituras, evangelho: [] } }, "d", "u"), null);
+  assert.equal(normalizeOfficialLiturgy({ erro: "Não encontramos" }, "d", "u"), null);
+  assert.equal(normalizeOfficialLiturgy({ ...sample, cor: "Azul" }, "d", "u").cor, "Verde");
+});
+
+test("liturgia: tempo litúrgico pelo nome do dia", () => {
+  assert.equal(liturgicalSeason("1º Domingo do Advento"), "Advento");
+  assert.equal(liturgicalSeason("Quarta-feira de Cinzas"), "Quaresma");
+  assert.equal(liturgicalSeason("Domingo de Pentecostes"), "Páscoa");
+  assert.equal(liturgicalSeason("Epifania do Senhor"), "Natal");
+  assert.equal(liturgicalSeason("Sábado da 33ª Semana do Tempo Comum"), "Tempo Comum");
+});
+
+test("data de 'hoje' segue o horário de Brasília", () => {
+  const key = brazilDateKey();
+  assert.match(key, /^\d{4}-\d{2}-\d{2}$/);
+  const expected = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  assert.equal(key, expected);
+  const app = read("src/App.tsx");
+  assert.ok(!app.includes('new Date().toISOString().split("T")[0]'));
+});
+
+// ---------------------------------------------------------------- Segurança e IA
+test("gerar artigo exige administrador (e o painel envia o login)", () => {
+  assert.match(read("server.ts"), /app\.post\("\/api\/generate-article", requireAdmin,/);
+  const admin = read("src/components/AdminPanel.tsx");
+  const call = admin.slice(admin.indexOf("/api/generate-article"), admin.indexOf("/api/generate-article") + 300);
+  assert.match(call, /Authorization: `Bearer \$\{token\}`/);
+});
+
+test("liturgia nunca mais é gerada pela IA e o chat consulta a Busca do Google", () => {
+  const server = read("server.ts");
+  assert.ok(!server.includes("Gere a estrutura da Liturgia Diária Católica"));
+  assert.ok(server.includes("tools: [{ googleSearch: {} }]"));
+  assert.ok(!/model:\s*"gemini-3\.1-flash-image"/.test(server));
+  assert.match(server, /app\.get\("\/api\/cron\/liturgia"/);
+  assert.ok(read("vercel.json").includes("/api/cron/liturgia"));
+});
+
+test("páginas legais, rodapé e aviso de cookies estão no app", () => {
+  const app = read("src/App.tsx");
+  for (const piece of ["<PrivacyPage", "<TermsPage", "<CookiesPage", "<ContactPage", "<NotFoundPage", "<SiteFooter", "<CookieConsent"]) assert.ok(app.includes(piece), piece);
+  const terms = read("src/site/LegalPages.tsx");
+  assert.match(terms, /não são reembolsáveis após o uso ou após 7 \(sete\) dias/);
+  assert.match(terms, /art\. 49 do Código de Defesa do Consumidor/);
+});

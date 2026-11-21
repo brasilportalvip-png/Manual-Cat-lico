@@ -146,7 +146,7 @@ return (
       <div className="absolute inset-0 rounded-full bg-amber-400/25 blur-xl" />
 
       <img
-        src="/images/irmao-teofilo.png"
+        src="/images/irmao-teofilo-avatar.webp"
         alt="Irmão Teófilo"
         className="relative h-24 w-24 rounded-full border-4 border-amber-500 object-cover shadow-xl sm:h-28 sm:w-28 md:h-32 md:w-32"
       />

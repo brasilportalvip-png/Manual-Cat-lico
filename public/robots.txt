@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://manual-cat-lico.vercel.app/sitemap.xml
