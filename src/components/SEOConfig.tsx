@@ -6,7 +6,7 @@ interface SEOConfigProps {
 }
 
 export default function SEOConfig({ isDarkMode }: SEOConfigProps) {
-  const [metaTitle, setMetaTitle] = useState("Manual Católico - Orações, Liturgia e Inteligência Artificial");
+  const [metaTitle, setMetaTitle] = useState("Manual Católico - Orações, Liturgia e o Irmão Teófilo");
   const [metaDesc, setMetaDesc] = useState("Consulte a Bíblia Sagrada, o Catecismo da Igreja Católica, a Liturgia Diária e converse com o Irmão Teófilo sobre fé e sã doutrina.");
   const [canonicalUrl, setCanonicalUrl] = useState("https://manual-cat-lico.vercel.app");
   const [ogType, setOgType] = useState("website");

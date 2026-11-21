@@ -238,3 +238,19 @@ test("Chat: várias conversas — nova, abrir, excluir e migrar o histórico ant
   assert.equal(c.loadConversations(storage, "outro").length, 0, "conversas separadas por usuário");
   assert.ok(c.titleFromMessages([msg("x", "user", "a".repeat(100))]).length <= 58);
 });
+
+test("Tema e identidade: cores novas, sem cinza nos textos, Teófilo sem rótulo de IA na tela e honesto se perguntado", async () => {
+  const css = fs.readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+  for (const color of ["#39ff14", "#ff2d95", "#d4af37", "--color-nature-bg: #000000", "--color-nature-muted: #ffffff", "--color-nature-secondary: #ffffff"]) {
+    assert.ok(css.includes(color), color);
+  }
+  assert.match(css, /mc-icon-glow/);
+  const home = fs.readFileSync(new URL("../src/components/HomeDashboard.tsx", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(home + app, /inteligência artificial|Inteligência Artificial/);
+  const { TEOFILO_BASE_INSTRUCTION } = await import("../lib/teofilo");
+  assert.match(TEOFILO_BASE_INSTRUCTION, /responda com honestidade/);
+  assert.match(TEOFILO_BASE_INSTRUCTION, /Não invente uma biografia/);
+  const legal = fs.readFileSync(new URL("../src/site/LegalPages.tsx", import.meta.url), "utf8");
+  assert.match(legal, /inteligência artificial/, "Termos continuam informando");
+});

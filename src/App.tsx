@@ -83,7 +83,7 @@ export default function App() {
   const [cookiePrefsOpen, setCookiePrefsOpen] = useState(false);
   const fromPopStateRef = useRef(false);
 const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(true);
   const [chatPrompt, setChatPrompt] = useState<string>("");
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
 const [userProfile, setUserProfile] = useState<any>(null);
@@ -327,7 +327,7 @@ useEffect(() => {
 package100Price: 120,
 package200Price: 200,
       isAutoApprovalEnabled: false,
-      seoTitleDefault: "Manual Católico - Orações, Liturgia e Inteligência Artificial",
+      seoTitleDefault: "Manual Católico - Orações, Liturgia e o Irmão Teófilo",
       seoDescDefault: "Consulte a Bíblia, Catecismo e converse com o Irmão Teófilo."
     };
   });
@@ -679,7 +679,7 @@ useEffect(() => {
       }
       const metaDesc = document.querySelector('meta[name="description"]');
       if (metaDesc) {
-        metaDesc.setAttribute('content', 'Plataforma Católica Tradicional Integrada com Inteligência Artificial para Orações, Estudos, Liturgia Diária e Santo do Dia.');
+        metaDesc.setAttribute('content', 'Manual Católico tradicional com orações, estudos, liturgia diária, santo do dia e o Irmão Teófilo para orientar sua fé.');
       }
     }
   }, [selectedBlogPost]);
@@ -2078,7 +2078,6 @@ onClick={() => {
                       <div className="text-sm text-nature-text dark:text-stone-200 leading-relaxed space-y-3 whitespace-pre-line">
                         {liturgia.reflexao || "A reflexão de hoje ainda está sendo preparada. As leituras ao lado são as oficiais do dia."}
                       </div>
-                      <p className="text-[10px] text-nature-muted mt-3">Reflexão gerada por inteligência artificial com base nas leituras oficiais.</p>
                     </div>
 
                     <div className="bg-nature-sidebar dark:bg-stone-900 border border-nature-border rounded-2xl p-6 shadow-xs">

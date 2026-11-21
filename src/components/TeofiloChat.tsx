@@ -656,7 +656,7 @@ setMessages((previousMessages) => [
 
       {/* Small disclaimer footer */}
       <div className="bg-[#F1EDE4] text-[10px] text-nature-secondary text-center py-2 px-4 border-t border-nature-border/50">
-        O Manual Católico é um assistente de estudo e não substitui a orientação de um sacerdote ou os sacramentos.
+        As orientações do Irmão Teófilo não substituem a direção de um sacerdote nem os sacramentos.
       </div>
     </div>
   );

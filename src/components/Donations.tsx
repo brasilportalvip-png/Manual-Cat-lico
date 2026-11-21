@@ -202,7 +202,7 @@ return (
             <div className="flex gap-3">
               <span className="text-nature-primary font-bold">✔</span>
               <p className="leading-relaxed">
-                <strong>Desenvolvimento Sem Parar</strong>: Adicionamos constantemente novas orações, guias teológicos e melhorias na IA.
+                <strong>Desenvolvimento Sem Parar</strong>: Adicionamos constantemente novas orações, guias teológicos e melhorias no atendimento do Irmão Teófilo.
               </p>
             </div>
 
