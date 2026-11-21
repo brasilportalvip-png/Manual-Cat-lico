@@ -162,3 +162,19 @@ test("Irmão Teófilo: servidor usa a nova instrução e devolve as fontes; tela
   assert.match(chat, /Fontes: /);
   assert.match(chat, /rel="noopener noreferrer nofollow"/);
 });
+
+test("Vercel: compila pelo npm run build e entrega o Express por api/index.js (sem 'builds' legado)", () => {
+  const vercel = JSON.parse(fs.readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+  assert.equal(vercel.builds, undefined);
+  assert.equal(vercel.routes, undefined);
+  assert.equal(vercel.buildCommand, "npm run build");
+  assert.equal(vercel.outputDirectory, "dist");
+  assert.ok(vercel.functions["api/index.js"].includeFiles.includes("dist"));
+  assert.deepEqual(vercel.rewrites, [{ source: "/(.*)", destination: "/api/index" }]);
+  assert.ok(vercel.crons.some((c: any) => c.path === "/api/cron/liturgia"));
+  const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  // o servidor compilado NÃO pode ficar dentro de dist/ (seria público)
+  assert.match(pkg.scripts.build, /--outfile=server-build\/server\.cjs/);
+  const entry = fs.readFileSync(new URL("../api/index.js", import.meta.url), "utf8");
+  assert.match(entry, /\.\.\/server-build\/server\.cjs/);
+});

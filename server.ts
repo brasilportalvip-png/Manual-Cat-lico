@@ -5385,9 +5385,12 @@ app.get("*", async (req, res, next) => {
   }
   applySecurityErrorHandler(app);
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server running on port ${PORT}`);
-  });
+  // Na Vercel quem recebe as requisições é a função api/index.js; aqui só fora dela.
+  if (!process.env.VERCEL) {
+    app.listen(PORT, "0.0.0.0", () => {
+      console.log(`Server running on port ${PORT}`);
+    });
+  }
 }
 
 startServer().catch((error) => {
