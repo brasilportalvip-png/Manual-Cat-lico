@@ -469,3 +469,18 @@ test("Tela: a página inteira nunca rola (sem faixa vazia embaixo); só o conte�
   assert.match(app, /id="main-content-wrapper"/);
   assert.doesNotMatch(app, /className=\{`min-h-screen flex \$\{/);
 });
+
+test("Duplicados: artigos diferentes sobre o mesmo assunto NÃO são arquivados", async () => {
+  const { groupDuplicateArticles } = await import("../lib/blogDuplicates");
+  const t = (id: string, slug: string, title: string, ms: number) => ({ id, slug, title, automationTopicKey: "", publishedMs: ms });
+  const groups = groupDuplicateArticles([
+    t("1", "como-rezar-o-terco", "Como rezar o Terço", 1),
+    t("2", "misterios-gloriosos-do-terco", "Terço Mariano: como rezar os mistérios gloriosos", 2),
+    t("3", "como-rezar-o-terco-2026-09-24", "Como rezar o Terço", 3),
+    t("4", "vida-de-sao-francisco", "Vida de São Francisco de Assis", 4),
+    t("5", "oracao-a-sao-francisco", "Oração a São Francisco de Assis", 5),
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].keep.id, "1");
+  assert.deepEqual(groups[0].duplicates.map((d: any) => d.id), ["3"], "só a republicação com data no endereço");
+});

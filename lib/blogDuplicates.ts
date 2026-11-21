@@ -19,14 +19,18 @@ export function normalizeTopicText(value: unknown): string {
     .trim();
 }
 
-/** Parte das palavras (com 4+ letras) em comum, sobre o título menor. */
+/**
+ * Parte das palavras (com 4+ letras) em comum, sobre o título MAIOR.
+ * Assim só títulos praticamente iguais contam como repetidos: "Como rezar o
+ * Terço" NÃO é duplicado de "Terço Mariano: como rezar os mistérios gloriosos".
+ */
 export function topicSimilarity(first: string, second: string): number {
   const a = new Set(normalizeTopicText(first).split(" ").filter((w) => w.length >= 4));
   const b = new Set(normalizeTopicText(second).split(" ").filter((w) => w.length >= 4));
   if (!a.size || !b.size) return 0;
   let shared = 0;
   for (const word of a) if (b.has(word)) shared++;
-  return shared / Math.min(a.size, b.size);
+  return shared / Math.max(a.size, b.size);
 }
 
 const DATED_SLUG = /-\d{4}-\d{2}-\d{2}$/;
@@ -47,7 +51,7 @@ export function groupDuplicateArticles<T extends DuplicateCandidate>(articles: T
     const group = groups.find((g) => {
       if (article.automationTopicKey && article.automationTopicKey === g.keep.automationTopicKey) return true;
       if (baseSlug === g.keep.slug.replace(DATED_SLUG, "")) return true;
-      return topicSimilarity(article.title, g.keep.title) >= 0.75;
+      return topicSimilarity(article.title, g.keep.title) >= 0.8;
     });
     if (group) group.duplicates.push(article);
     else groups.push({ keep: article, duplicates: [] });
