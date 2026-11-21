@@ -25,7 +25,7 @@ import {
 import { validateMercadoPagoWebhook } from "./mercadopago-webhook-security";
 import fs from "node:fs";
 import { brazilDateKey, cleanText, normalizeOfficialLiturgy } from "./lib/liturgia";
-import { buildTeofiloInstruction, extractSearchSources } from "./lib/teofilo";
+import { buildTeofiloInstruction, extractSearchSources, extractSearchSuggestionsHtml } from "./lib/teofilo";
 import { renderSeoHtml } from "./lib/seoHtml";
 import {
   ARTICLE_PREFIX,
@@ -2596,6 +2596,8 @@ if (lastMessage.role !== "user") {
           role: "assistant",
           // Links consultados pela Pesquisa Google (mostrados como "Fontes" abaixo da resposta).
           sources: extractSearchSources(response),
+          // Sugestões de pesquisa do Google (exibição exigida pelas regras da Pesquisa Google no Gemini).
+          searchSuggestionsHtml: extractSearchSuggestionsHtml(response),
           creditsConsumed: CREDITS_PER_QUESTION,
           remainingCredits,
         });

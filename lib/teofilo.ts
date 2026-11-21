@@ -79,3 +79,21 @@ export function extractSearchSources(response: any, max = 6): TeofiloSource[] {
   }
   return sources;
 }
+
+/**
+ * HTML pronto das "Sugestões de pesquisa do Google" (searchEntryPoint.renderedContent).
+ * As regras do Google exigem exibi-lo quando a resposta usou a Pesquisa Google.
+ * O site mostra esse HTML isolado num iframe sem scripts (ver TeofiloChat).
+ */
+export function extractSearchSuggestionsHtml(response: any, maxLength = 20000): string | undefined {
+  const html = response?.candidates?.[0]?.groundingMetadata?.searchEntryPoint?.renderedContent;
+  if (typeof html !== "string") return undefined;
+  const trimmed = html.trim();
+  if (!trimmed || trimmed.length > maxLength) return undefined;
+  return trimmed;
+}
+
+/** Documento do iframe: o HTML do Google como veio, com links abrindo em nova aba. */
+export function buildSuggestionsDocument(renderedContent: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>html,body{margin:0;padding:0;background:transparent;}</style></head><body>${renderedContent}</body></html>`;
+}
