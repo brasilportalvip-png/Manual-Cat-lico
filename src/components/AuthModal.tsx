@@ -26,7 +26,8 @@ import { auth } from "../firebase";
  * Vercel:
  * VITE_API_URL=https://manual-cat-lico.vercel.app
  */
-const API_URL = "https://manual-cat-lico.vercel.app";
+// Mesmo endereço do site (produção, Preview da Vercel e app Android, que abre o site).
+const API_URL = "";
 
 interface AuthModalProps {
   onClose?: () => void;

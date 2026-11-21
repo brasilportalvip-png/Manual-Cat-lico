@@ -287,3 +287,54 @@ test("Blog: artigo mostra títulos de verdade (H1 no título, ## vira H2) em vez
   assert.match(app, /<h1 className="font-serif text-3xl[^"]*">\{selectedBlogPost\.title\}<\/h1>/);
   assert.match(app, /<ChatMarkdown content=\{selectedBlogPost\.content\} headingOffset=\{0\}/);
 });
+
+test("Anti-quedas do Gemini: 3.8 → 3.7 → 3.6, troca em cota/queda/resposta vazia", async () => {
+  const g = await import("../lib/geminiModels");
+  g.resetModelCooldowns();
+  assert.deepEqual(g.getTextModels({}), ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"]);
+  assert.deepEqual(g.getTextModels({ GEMINI_TEXT_MODELS: "a-1, b-2" }), ["a-1", "b-2"]);
+  const calls: string[] = [];
+  const noSleep = async () => {};
+  const r1 = await g.generateWithFallback(async (m) => {
+    calls.push(m);
+    if (m === "gemini-3.8-flash") throw Object.assign(new Error("429 RESOURCE_EXHAUSTED"), { status: 429 });
+    return { text: `ok de ${m}` };
+  }, { sleep: noSleep, isValid: (r: any) => Boolean(r.text) });
+  assert.equal(r1.model, "gemini-3.7-flash");
+  assert.ok(g.isModelCoolingDown("gemini-3.8-flash"), "3.8 descansa depois da cota");
+  calls.length = 0;
+  const r2 = await g.generateWithFallback(async (m) => {
+    calls.push(m);
+    return { text: m === "gemini-3.6-flash" ? "resposta" : "" };
+  }, { sleep: noSleep, isValid: (r: any) => Boolean(r.text) });
+  assert.equal(r2.model, "gemini-3.6-flash", "resposta vazia troca de modelo");
+  assert.ok(!calls.includes("gemini-3.8-flash"), "modelo em descanso é pulado");
+  g.resetModelCooldowns();
+  await assert.rejects(g.generateWithFallback(async () => { throw new Error("503 UNAVAILABLE"); }, { sleep: noSleep }));
+  g.resetModelCooldowns();
+  assert.equal(g.classifyGeminiError(new Error("models/x is not found")), "not_found");
+  assert.equal(g.classifyGeminiError(new Error("503 Service Unavailable")), "unavailable");
+});
+
+test("Auditoria 2: chat aceita respostas longas, créditos voltam se a IA ficar vazia, perfil sem dados internos, webhook e Diamante", () => {
+  const server = fs.readFileSync(new URL("../server.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(server, /gemini-3\.5-flash/);
+  assert.doesNotMatch(server, /temperature:/, "3.8 não usa mais temperature");
+  assert.match(server, /const maxLength = role === "assistant" \? 30000 : 4000;/);
+  assert.match(server, /trimChatHistory\(rawMessages\)/);
+  assert.match(server, /if \(!response\?\.text\?\.trim\(\)\) throw new EmptyGeminiResponseError\(\);/);
+  assert.match(server, /user: toPublicUserProfile\(userDoc\.id/);
+  assert.doesNotMatch(server, /\.\.\.userDoc\.data\(\)/);
+  assert.match(server, /if \(notificationType !== "payment"\)/);
+  assert.match(server, /const allowedPlans = \["free", "prata", "ouro", "diamante"\];/);
+  for (const f of ["App.tsx", "components/Donations.tsx", "components/UserProfile.tsx", "components/TeofiloChat.tsx", "components/AuthModal.tsx", "components/AdminPanel.tsx"]) {
+    const src = fs.readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+    assert.match(src, /const API_URL = "";/, f);
+  }
+  const security = fs.readFileSync(new URL("../security.ts", import.meta.url), "utf8");
+  assert.match(security, /isSameOrigin \? \{ \.\.\.corsOptions, origin: true \}/);
+  const app = fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /void reloadUserProfile\(\);/);
+  const profile = fs.readFileSync(new URL("../src/components/UserProfile.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(profile, /Benfeitor desde Julho, 2026/);
+});

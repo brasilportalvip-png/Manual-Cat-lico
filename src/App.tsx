@@ -45,7 +45,8 @@ import ChatMarkdown from "./components/ChatMarkdown";
 
 
 
-const API_URL = "https://manual-cat-lico.vercel.app";
+// Mesmo endereço do site (produção, Preview da Vercel e app Android, que abre o site).
+const API_URL = "";
 
 const BLOG_ROUTE_PREFIX = ARTICLE_PREFIX;
 
@@ -92,6 +93,29 @@ const [userProfile, setUserProfile] = useState<any>(null);
 const [authChecked, setAuthChecked] = useState(false);
 const [showAuthModal, setShowAuthModal] = useState(false);
 const [showSupportModal, setShowSupportModal] = useState(false);
+
+// Recarrega o perfil (créditos, plano). Usado logo depois do login.
+const reloadUserProfile = async () => {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const idToken = await currentUser.getIdToken();
+      const response = await fetch(`${API_URL}/api/users/me`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+        cache: "no-store",
+      });
+      if (response.ok) {
+        const data = await response.json();
+        if (data?.user) setUserProfile(data.user);
+        return;
+      }
+    } catch (error) {
+      console.error("Erro ao recarregar o perfil:", error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+  }
+};
 
 useEffect(() => {
   const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -1067,7 +1091,13 @@ return (
     id="app-container"
   >
     {authChecked && showAuthModal && (
-      <AuthModal onClose={() => setShowAuthModal(false)} />
+      <AuthModal
+        onClose={() => {
+          setShowAuthModal(false);
+          // O perfil acabou de ser criado/sincronizado no login: carrega já os créditos.
+          void reloadUserProfile();
+        }}
+      />
     )}
 
     {showSupportModal && (

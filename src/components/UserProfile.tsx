@@ -16,7 +16,8 @@ import { TraditionalPrayer, UserLog } from "../types";
 import { auth } from "../firebase";
 import { Browser } from "@capacitor/browser";
 
-const API_URL = "https://manual-cat-lico.vercel.app";
+// Mesmo endereço do site (produção, Preview da Vercel e app Android, que abre o site).
+const API_URL = "";
 
 interface UserProfileProps {
   isDarkMode: boolean;
@@ -216,7 +217,12 @@ const startCheckout = async (plan: CheckoutPlan) => {
 
             <p className="text-[10px] text-nature-muted mt-1 flex items-center gap-1">
               <Award className="w-3.5 h-3.5 text-amber-500" />
-              Benfeitor desde Julho, 2026
+              Benfeitor desde {(() => {
+                const created = userProfile?.createdAt ? new Date(userProfile.createdAt) : null;
+                if (!created || Number.isNaN(created.getTime())) return "o início";
+                const text = created.toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "America/Sao_Paulo" });
+                return text.charAt(0).toUpperCase() + text.slice(1);
+              })()}
             </p>
           </div>
         </div>

@@ -26,6 +26,7 @@ import { validateMercadoPagoWebhook } from "./mercadopago-webhook-security";
 import fs from "node:fs";
 import { brazilDateKey, cleanText, normalizeOfficialLiturgy } from "./lib/liturgia";
 import { buildTeofiloInstruction, extractSearchSources, extractSearchSuggestionsHtml } from "./lib/teofilo";
+import { EmptyGeminiResponseError, generateWithFallback } from "./lib/geminiModels";
 import { renderSeoHtml } from "./lib/seoHtml";
 import {
   ARTICLE_PREFIX,
@@ -151,6 +152,25 @@ function getAdminAuth() {
 
 
 
+
+/** Perfil enviado ao navegador: sem dados internos do antifraude (hash de IP, aparelho, motivos). */
+function toPublicUserProfile(id: string, data: Record<string, any>): Record<string, unknown> {
+  const toIso = (value: any) =>
+    typeof value?.toDate === "function" ? value.toDate().toISOString() : typeof value === "string" ? value : undefined;
+  return {
+    id,
+    uid: typeof data.uid === "string" ? data.uid : id,
+    email: typeof data.email === "string" ? data.email : "",
+    displayName: typeof data.displayName === "string" ? data.displayName : "",
+    photoURL: typeof data.photoURL === "string" ? data.photoURL : undefined,
+    credits: typeof data.credits === "number" ? data.credits : 0,
+    plan: typeof data.plan === "string" ? data.plan : "free",
+    role: data.role === "admin" ? "admin" : "user",
+    favorites: Array.isArray(data.favorites) ? data.favorites : undefined,
+    createdAt: toIso(data.createdAt),
+    updatedAt: toIso(data.updatedAt),
+  };
+}
 
 async function requireAdmin(
   req: express.Request,
@@ -666,6 +686,30 @@ async function callWithRetry<T>(fn: () => Promise<T>, retries = 3, delay = 600):
     }
     throw error;
   }
+}
+
+/**
+ * Mantém só as últimas mensagens da conversa (custo e limite da IA) e garante
+ * que o histórico comece por uma pergunta do usuário.
+ */
+function trimChatHistory<T extends { role?: unknown }>(messages: T[], max = 30): T[] {
+  let recent = messages.slice(-max);
+  while (recent.length > 1 && recent[0]?.role !== "user") recent = recent.slice(1);
+  return recent;
+}
+
+/** Texto/JSON do Gemini com o sistema anti-quedas (3.8 → 3.7 → 3.6). */
+async function geminiGenerate(
+  contents: string,
+  config: Record<string, unknown> = {},
+  label = "texto"
+): Promise<any> {
+  const client = getGeminiClient();
+  const { result } = await generateWithFallback<any>(
+    (model) => client.models.generateContent({ model, contents, config }),
+    { label, isValid: (r) => typeof r?.text === "string" && r.text.trim().length > 0 }
+  );
+  return result;
 }
 
 // 1. Fallback Santo do Dia (Saint of the Day)
@@ -1485,10 +1529,7 @@ const displayName =
 
       res.status(existingUser.exists ? 200 : 201).json({
         success: true,
-        user: {
-          id: savedUser.id,
-          ...savedUser.data(),
-        },
+        user: toPublicUserProfile(savedUser.id, savedUser.data() || {}),
       });
     } catch (error: any) {
       console.error("Erro ao criar perfil no Firestore:", error);
@@ -1529,10 +1570,7 @@ const displayName =
 
       res.json({
         success: true,
-        user: {
-          id: userDoc.id,
-          ...userDoc.data(),
-        },
+        user: toPublicUserProfile(userDoc.id, userDoc.data() || {}),
       });
     } catch (error: any) {
       console.error("Erro ao buscar perfil do usuário:", error);
@@ -1676,11 +1714,11 @@ app.patch("/api/admin/users/:uid", requireAdmin, async (req, res) => {
         .trim()
         .toLowerCase();
 
-      const allowedPlans = ["free", "prata", "ouro"];
+      const allowedPlans = ["free", "prata", "ouro", "diamante"];
 
       if (!allowedPlans.includes(plan)) {
         res.status(400).json({
-          error: "Plano inválido. Use free, prata ou ouro.",
+          error: "Plano inválido. Use free, prata, ouro ou diamante.",
         });
         return;
       }
@@ -2115,7 +2153,7 @@ const requestedPlanId = rawPlanId.trim().toLowerCase();
 
       if (!(requestedPlanId in MERCADO_PAGO_PLANS)) {
         res.status(400).json({
-          error: "Plano inválido. Escolha o plano prata ou ouro.",
+          error: "Plano inválido. Escolha o plano prata, ouro ou diamante.",
         });
         return;
       }
@@ -2226,6 +2264,12 @@ app.post(
     req.query?.["data.id"];
 
   const paymentIdString = paymentId ? String(paymentId) : "";
+  // O Mercado Pago também avisa sobre "merchant_order" e outros tipos; só pagamentos liberam créditos.
+  const notificationType = String(req.body?.type || req.body?.topic || req.query?.type || req.query?.topic || "payment").toLowerCase();
+  if (notificationType !== "payment") {
+    res.status(200).json({ received: true, ignored: true, reason: `topic_${notificationType}` });
+    return;
+  }
 
   try {
     // Registra toda chamada recebida do Mercado Pago.
@@ -2501,10 +2545,10 @@ if (rawMessages.length === 0) {
   return;
 }
 
-if (rawMessages.length > 40) {
+if (rawMessages.length > 200) {
   res.status(400).json({
     error:
-      "A conversa ficou muito longa. Limpe o histórico e inicie uma nova conversa.",
+      "A conversa ficou muito longa. Inicie uma nova conversa.",
   });
   return;
 }
@@ -2517,23 +2561,25 @@ const invalidMessage = rawMessages.some((message: unknown) => {
   const role = (message as { role?: unknown }).role;
   const content = (message as { content?: unknown }).content;
 
+  // Perguntas do usuário: até 4.000 letras. Respostas do Irmão Teófilo podem ser longas.
+  const maxLength = role === "assistant" ? 30000 : 4000;
   return (
     (role !== "user" && role !== "assistant") ||
     typeof content !== "string" ||
     !content.trim() ||
-    content.trim().length > 4000
+    content.trim().length > maxLength
   );
 });
 
 if (invalidMessage) {
   res.status(400).json({
     error:
-      "A conversa contém uma mensagem inválida ou maior que 4.000 caracteres.",
+      "A conversa contém uma mensagem inválida ou uma pergunta maior que 4.000 caracteres.",
   });
   return;
 }
 
-const messages = rawMessages.map(
+const messages = trimChatHistory(rawMessages).map(
   (message: { role: "user" | "assistant"; content: string }) => ({
     role: message.role,
     content: message.content.trim(),
@@ -2605,25 +2651,28 @@ if (lastMessage.role !== "user") {
       }));
 
       try {
-        const response = await callWithRetry(async () => {
-          const chat = client.chats.create({
-            model: "gemini-3.5-flash",
-            config: {
-              systemInstruction: buildTeofiloInstruction(),
-              temperature: 0.7,
-              // Busca do Google: respostas com dados reais e atuais (paróquias, padres, catedrais, notícias da Igreja).
-              tools: [{ googleSearch: {} }],
-            },
-            history,
-          });
+        // Anti-quedas: Gemini 3.8 → 3.7 → 3.6. Resposta vazia também troca de modelo;
+        // se todos falharem, o catch abaixo devolve os créditos.
+        const { result: response } = await generateWithFallback<any>(
+          async (model) => {
+            const chat = client.chats.create({
+              model,
+              config: {
+                systemInstruction: buildTeofiloInstruction(),
+                // Busca do Google: respostas com dados reais e atuais (paróquias, padres, catedrais, notícias da Igreja).
+                tools: [{ googleSearch: {} }],
+              },
+              history,
+            });
+            return chat.sendMessage({ message: lastMessage.content.trim() });
+          },
+          { label: "chat", isValid: (r) => typeof r?.text === "string" && r.text.trim().length > 0 }
+        );
 
-          return await chat.sendMessage({
-            message: lastMessage.content.trim(),
-          });
-        });
+        if (!response?.text?.trim()) throw new EmptyGeminiResponseError();
 
         res.json({
-          content: response.text,
+          content: response.text.trim(),
           role: "assistant",
           // Links consultados pela Pesquisa Google (mostrados como "Fontes" abaixo da resposta).
           sources: extractSearchSources(response),
@@ -2827,18 +2876,7 @@ Retorne em formato JSON contendo os seguintes campos exatamente:
 
 Gere um JSON puro e válido, sem marcações markdown externas.`;
 
-    const client = getGeminiClient();
-
-    const response = await callWithRetry(async () => {
-      return client.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          temperature: 0.3,
-        },
-      });
-    });
+    const response = await geminiGenerate(prompt, { responseMimeType: "application/json" }, "json");
 
     const contentText = response.text || "{}";
     const data = JSON.parse(contentText.trim());
@@ -2923,9 +2961,7 @@ Primeira leitura (${liturgy.primeiraLeitura.referencia}): ${liturgy.primeiraLeit
 Salmo (${liturgy.salmo.referencia}) — refrão: ${liturgy.salmo["refrão"]}
 ${liturgy.segundaLeitura ? `Segunda leitura (${liturgy.segundaLeitura.referencia}): ${liturgy.segundaLeitura.texto.slice(0, 1500)}\n` : ""}Evangelho (${liturgy.evangelho.referencia}): ${liturgy.evangelho.texto.slice(0, 2200)}
 Responda só com o texto da reflexão, sem título e sem markdown.`;
-    const response: any = await callWithRetry<any>(() =>
-      client.models.generateContent({ model: "gemini-3.5-flash", contents: prompt, config: { temperature: 0.5 } })
-    );
+    const response: any = await geminiGenerate(prompt, {}, "reflexão da liturgia");
     return cleanText(response.text || "");
   } catch (error) {
     console.error("[Liturgia] não foi possível escrever a reflexão:", error);
@@ -3099,18 +3135,7 @@ Retorne em formato JSON contendo os seguintes campos exatamente:
 
 Gere um JSON puro e válido.`;
 
-    const client = getGeminiClient();
-
-    const response = await callWithRetry(async () => {
-      return client.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          temperature: 0.3,
-        },
-      });
-    });
+    const response = await geminiGenerate(prompt, { responseMimeType: "application/json" }, "json");
 
     const contentText = response.text || "{}";
     const data = JSON.parse(contentText.trim());
@@ -4590,13 +4615,7 @@ ${rejected.length ? `- também NÃO use: ${rejected.join("; ")}` : ""}
 Categorias possíveis: ${BLOG_CATEGORIES.join(", ")}.
 Responda somente JSON: {"topic": "tema com a palavra-chave, até 120 caracteres", "category": "uma das categorias"}`;
 
-    const response: any = await callWithRetry<any>(async () =>
-      client.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: { responseMimeType: "application/json", temperature: 0.9 },
-      })
-    );
+    const response: any = await geminiGenerate(prompt, { responseMimeType: "application/json" }, "tema do blog");
     let parsed: any = null;
     try {
       parsed = JSON.parse(String(response.text || "{}").trim());
@@ -5043,18 +5062,7 @@ Retorne somente JSON válido com esta estrutura:
   }
 }`;
 
-    const client = getGeminiClient();
-
-    const response = await callWithRetry(async () => {
-      return client.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          temperature: 0.55,
-        },
-      });
-    });
+    const response = await geminiGenerate(prompt, { responseMimeType: "application/json" }, "artigo do blog");
 
     const parsedData = JSON.parse(
       (response.text || "{}").trim()

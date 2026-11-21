@@ -412,7 +412,14 @@ export function applyCoreSecurity(
     return;
   }
 
-  cors(corsOptions)(req, res, next);
+  // O próprio site (inclusive o Preview da Vercel) sempre pode chamar a própria API.
+  const requestOrigin = typeof req.headers.origin === "string" ? req.headers.origin : "";
+  const forwardedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  const isSameOrigin =
+    Boolean(requestOrigin && forwardedHost) &&
+    normalizeOrigin(requestOrigin) === normalizeOrigin(`https://${forwardedHost}`);
+
+  cors(isSameOrigin ? { ...corsOptions, origin: true } : corsOptions)(req, res, next);
 });
 
   const globalApiLimiter = rateLimit({
