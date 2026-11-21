@@ -49,6 +49,12 @@ function buildAllowedOrigins(appUrl?: string): Set<string> {
 }
 
 function getClientIp(req: Request): string {
+  // Na Vercel este cabeçalho vem da própria plataforma (não pode ser forjado pelo visitante).
+  const vercelIp = req.headers["x-vercel-forwarded-for"] || req.headers["x-real-ip"];
+  if (typeof vercelIp === "string" && vercelIp.trim()) {
+    return vercelIp.split(",")[0].trim();
+  }
+
   const forwardedFor = req.headers["x-forwarded-for"];
 
   if (typeof forwardedFor === "string" && forwardedFor.trim()) {
@@ -523,6 +529,8 @@ export function applyCoreSecurity(
   app.use("/api/generate-article", contentLimiter);
 
   app.use("/api/payments/create-preference", paymentLimiter);
+  app.use("/api/donations/create-preference", paymentLimiter);
+  app.use("/api/admin/blog/consolidate-duplicates", contentLimiter);
 
   app.use(requireJsonForApiWrites);
   app.use(sanitizeRequest);

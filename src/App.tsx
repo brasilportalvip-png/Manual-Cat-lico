@@ -21,7 +21,8 @@ import {
   Gift,
   LifeBuoy,
   Menu,
-  X
+  X,
+  LogIn
 } from "lucide-react";
 import TeofiloChat from "./components/TeofiloChat";
 import HomeDashboard from "./components/HomeDashboard";
@@ -34,9 +35,10 @@ import { Saint, Liturgy, StudyGuide, TraditionalPrayer, BlogPost, AdminConfig, U
 import { onAuthStateChanged, signOut, User as FirebaseUser } from "firebase/auth";
 import { auth } from "./firebase";
 import AuthModal from "./components/AuthModal";
-import { ARTICLE_PREFIX, PAGE_META, TAB_ROUTES, applyPageMeta, tabFromPath } from "./site/routes";
+import { ARTICLE_PREFIX, PAGE_META, PRAYER_PREFIX, TAB_ROUTES, applyPageMeta, tabFromPath } from "./site/routes";
+import { Toasts, useToasts } from "./site/Toasts";
 import { ContactPage, CookiesPage, NotFoundPage, PrivacyPage, TermsPage } from "./site/LegalPages";
-import { CookieConsent, SiteFooter } from "./site/SiteChrome";
+import { CookieConsent, SignInRequired, SiteFooter } from "./site/SiteChrome";
 import RelatedArticles from "./site/RelatedArticles";
 import ChatMarkdown from "./components/ChatMarkdown";
 
@@ -79,6 +81,19 @@ function getBlogSlugFromPath(): string {
   ).trim();
 }
 
+const NAV_ITEMS: Array<{ tab: string; label: string; mobileLabel?: string; icon: React.ComponentType<{ className?: string }>; adminOnly?: boolean }> = [
+  { tab: "home", label: "Início", icon: Home },
+  { tab: "chat", label: "Diálogo Espiritual", icon: MessageSquare },
+  { tab: "liturgia", label: "Liturgia Diária", icon: Calendar },
+  { tab: "santo", label: "Santo do Dia", icon: Sparkles },
+  { tab: "estudos", label: "Guia de Estudos (Bíblia/CIC)", mobileLabel: "Guia de Estudos", icon: BookOpen },
+  { tab: "oracoes", label: "Devocionário (Orações)", mobileLabel: "Devocionário", icon: Heart },
+  { tab: "blog", label: "Artigos & Formação", icon: FileText },
+  { tab: "donations", label: "Doações & Ofertas", icon: Gift },
+  { tab: "profile", label: "Perfil & Créditos", mobileLabel: "Perfil & Comprar Créditos", icon: User },
+  { tab: "admin", label: "Painel Admin", icon: Shield, adminOnly: true },
+];
+
 export default function App() {
 
 
@@ -100,6 +115,28 @@ const [userProfile, setUserProfile] = useState<any>(null);
 const [authChecked, setAuthChecked] = useState(false);
 const [showAuthModal, setShowAuthModal] = useState(false);
 const [showSupportModal, setShowSupportModal] = useState(false);
+const { toasts, show: showToast, dismiss: dismissToast } = useToasts();
+const isSignedIn = Boolean(firebaseUser && firebaseUser.emailVerified);
+
+/** Abre a janela de login (o conteúdo público continua acessível sem conta). */
+const requestLogin = () => setShowAuthModal(true);
+
+// Volta do Mercado Pago: avisa o resultado do pagamento ou da doação.
+useEffect(() => {
+  const params = new URLSearchParams(window.location.search);
+  const payment = params.get("payment");
+  const donation = params.get("donation");
+  if (payment === "success") showToast("success", "Pagamento aprovado!", "Seus créditos aparecem em instantes, assim que o Mercado Pago confirmar.", 9000);
+  else if (payment === "pending") showToast("info", "Pagamento em análise", "Quando o Mercado Pago aprovar (Pix/boleto), os créditos entram sozinhos na sua conta.", 9000);
+  else if (payment === "failure") showToast("error", "Pagamento não concluído", "Nada foi cobrado. Você pode tentar de novo em Perfil.", 9000);
+  if (donation === "success") showToast("success", "Deus lhe pague!", "Sua doação foi recebida. Obrigado por sustentar esta missão.", 9000);
+  else if (donation === "pending") showToast("info", "Doação em análise", "Assim que o Mercado Pago confirmar, ela será registrada. Obrigado!", 9000);
+  else if (donation === "failure") showToast("error", "Doação não concluída", "Nada foi cobrado. Você pode tentar novamente.", 9000);
+  if ((donation || (payment && payment !== "success")) && window.history.replaceState) {
+    window.history.replaceState({}, document.title, `${window.location.pathname}${window.location.hash}`);
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, []);
 
 // Recarrega o perfil (créditos, plano). Usado logo depois do login.
 const reloadUserProfile = async () => {
@@ -136,7 +173,9 @@ const userCanEnter = Boolean(
   user && user.emailVerified
 );
 
-setShowAuthModal(!userCanEnter);
+// O conteúdo público (liturgia, orações, artigos, páginas legais) fica aberto
+// a todos; o login só é pedido para o chat, o perfil e o painel. A janela de
+// login se fecha sozinha ao terminar (depois de criar o perfil no servidor).
 
 if (!userCanEnter) {
   setUserProfile(null);
@@ -346,14 +385,20 @@ useEffect(() => {
   const [offers, setOffers] = useState<number>(0);
 
   const [favorites, setFavorites] = useState<TraditionalPrayer[]>(() => {
-    const saved = localStorage.getItem("teofilo_favorites");
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem("teofilo_favorites");
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   });
 
  const [userLogs, setUserLogs] = useState<UserLog[]>([]);
 
   const [config, setConfig] = useState<AdminConfig>(() => {
-    const saved = localStorage.getItem("teofilo_config");
+    let saved: string | null = null;
+    try { saved = localStorage.getItem("teofilo_config"); } catch { saved = null; }
     return saved ? JSON.parse(saved) : {
       costPerQuestion: 5,
       package50Price: 49,
@@ -374,13 +419,11 @@ package200Price: 200,
   
 
   useEffect(() => {
-    localStorage.setItem("teofilo_favorites", JSON.stringify(favorites));
+    try { localStorage.setItem("teofilo_favorites", JSON.stringify(favorites)); } catch { /* navegação privada */ }
   }, [favorites]);
 
-  
-
   useEffect(() => {
-    localStorage.setItem("teofilo_config", JSON.stringify(config));
+    try { localStorage.setItem("teofilo_config", JSON.stringify(config)); } catch { /* navegação privada */ }
   }, [config]);
 
   // Actions
@@ -415,10 +458,10 @@ package200Price: 200,
     setFavorites(prev => {
       const exists = prev.find(p => p.id === prayer.id);
       if (exists) {
-        addLog("sistema", `Removeu oração "${prayer.title}" dos favoritos`);
+        showToast("info", "Removida dos favoritos", prayer.title, 3000);
         return prev.filter(p => p.id !== prayer.id);
       } else {
-        addLog("sistema", `Adicionou oração "${prayer.title}" aos favoritos`);
+        showToast("success", "Guardada nos favoritos ❤", `${prayer.title} — veja em Perfil.`, 3500);
         return [...prev, prayer];
       }
     });
@@ -445,7 +488,11 @@ const [studyError, setStudyError] = useState<string | null>(null);
   // Search and filter states
   const [prayerSearch, setPrayerSearch] = useState<string>("");
   const [selectedPrayerCategory, setSelectedPrayerCategory] = useState<string>("Todos");
-  const [selectedPrayer, setSelectedPrayer] = useState<TraditionalPrayer | null>(null);
+  const [selectedPrayer, setSelectedPrayer] = useState<TraditionalPrayer | null>(() => {
+    if (typeof window === "undefined") return null;
+    const { tab, slug } = tabFromPath(window.location.pathname);
+    return tab === "oracoes" && slug ? TRADITIONAL_PRAYERS.find((p) => p.id === slug) || null : null;
+  });
 
   
 
@@ -569,6 +616,13 @@ const loadPublishedBlogPostBySlug = async (
       );
     }
 
+    // Artigo duplicado que foi unido a outro: abre o artigo principal.
+    if (typeof data?.redirectTo === "string" && data.redirectTo && data.redirectTo !== normalizedSlug) {
+      window.history.replaceState({}, "", `${BLOG_ROUTE_PREFIX}${encodeURIComponent(data.redirectTo)}`);
+      await loadPublishedBlogPostBySlug(data.redirectTo);
+      return;
+    }
+
     const article = data?.article ?? data;
 
     if (
@@ -639,8 +693,9 @@ useEffect(() => {
     fromPopStateRef.current = true;
     setActiveTab(tab);
     setSelectedBlogPostError(null);
+    setSelectedPrayer(tab === "oracoes" && articleSlug ? TRADITIONAL_PRAYERS.find((p) => p.id === articleSlug) || null : null);
 
-    if (articleSlug) {
+    if (tab === "blog" && articleSlug) {
       void loadPublishedBlogPostBySlug(articleSlug);
       return;
     }
@@ -663,60 +718,6 @@ useEffect(() => {
 
 
 
-// Dynamic SEO Title, Meta Description and Schema.org JSON-LD structured data injection
-
-
-
- useEffect(() => {
-    if (selectedBlogPost) {
-      document.title = `${selectedBlogPost.title} | Manual Católico Irmão Teófilo`;
-      
-      let metaDesc = document.querySelector('meta[name="description"]');
-      if (!metaDesc) {
-        metaDesc = document.createElement('meta');
-        metaDesc.setAttribute('name', 'description');
-        document.head.appendChild(metaDesc);
-      }
-      metaDesc.setAttribute('content', selectedBlogPost.metaDescription || selectedBlogPost.summary);
-
-      let schemaScript = document.getElementById("blog-post-schema");
-      if (!schemaScript) {
-        schemaScript = document.createElement("script");
-        schemaScript.id = "blog-post-schema";
-        schemaScript.setAttribute("type", "application/ld+json");
-        document.head.appendChild(schemaScript);
-      }
-      
-      const defaultSchema = {
-        "@context": "https://schema.org",
-        "@type": "BlogPosting",
-        "headline": selectedBlogPost.title,
-        "description": selectedBlogPost.summary,
-        "author": {
-          "@type": "Person",
-          "name": selectedBlogPost.author
-        },
-        "datePublished": selectedBlogPost.date || "2026-07-08",
-        "publisher": {
-          "@type": "Organization",
-          "name": "Manual Católico - Irmão Teófilo"
-        }
-      };
-      
-      schemaScript.innerHTML = selectedBlogPost.schemaMarkup || JSON.stringify(defaultSchema);
-    } else {
-      document.title = "Manual Católico — Irmão Teófilo (Orações, Liturgia e Formação Inteligente)";
-      const schemaScript = document.getElementById("blog-post-schema");
-      if (schemaScript) {
-        schemaScript.remove();
-      }
-      const metaDesc = document.querySelector('meta[name="description"]');
-      if (metaDesc) {
-        metaDesc.setAttribute('content', 'Manual Católico tradicional com orações, estudos, liturgia diária, santo do dia e o Irmão Teófilo para orientar sua fé.');
-      }
-    }
-  }, [selectedBlogPost]);
-
   // Cada seção tem endereço próprio (/liturgia, /santo-do-dia, /artigos/...) e
   // título, descrição e canonical corretos — assim o Google indexa cada página.
   useEffect(() => {
@@ -724,7 +725,8 @@ useEffect(() => {
     const articlePath = selectedBlogPost?.slug
       ? `${ARTICLE_PREFIX}${encodeURIComponent(selectedBlogPost.slug)}`
       : "";
-    const target = activeTab === "blog" && articlePath ? articlePath : TAB_ROUTES[activeTab] || "/";
+    const prayerPath = activeTab === "oracoes" && selectedPrayer ? `${PRAYER_PREFIX}${encodeURIComponent(selectedPrayer.id)}` : "";
+    const target = activeTab === "blog" && articlePath ? articlePath : prayerPath || TAB_ROUTES[activeTab] || "/";
     const waitingArticle = activeTab === "blog" && !selectedBlogPost && current.startsWith(ARTICLE_PREFIX);
 
     if (activeTab !== "naoencontrado" && !waitingArticle && current !== target) {
@@ -738,15 +740,43 @@ useEffect(() => {
         title: `${selectedBlogPost.title} | Manual Católico Irmão Teófilo`,
         description: (selectedBlogPost.metaDescription || selectedBlogPost.summary || PAGE_META["/blog"].description).slice(0, 300),
       });
+    } else if (prayerPath && selectedPrayer) {
+      applyPageMeta(target, {
+        title: `${selectedPrayer.title} — Oração Católica Completa | Manual Católico`,
+        description: `${selectedPrayer.title}: texto completo da oração católica${selectedPrayer.reflection ? ` — ${selectedPrayer.reflection}` : ""}`.slice(0, 300),
+      });
     } else if (!waitingArticle) {
       applyPageMeta(TAB_ROUTES[activeTab] || "/");
     }
-  }, [activeTab, selectedBlogPost]);
+  }, [activeTab, selectedBlogPost, selectedPrayer]);
+
+  // Ao trocar de página, volta ao topo.
+  useEffect(() => {
+    document.getElementById("tab-container")?.scrollTo({ top: 0 });
+  }, [activeTab, selectedBlogPost?.slug, selectedPrayer?.id]);
 
   const navigateTo = (tab: string) => {
     setSelectedBlogPost(null);
+    setSelectedBlogPostError(null);
+    setSelectedPrayer(null);
+    setIsMobileMenuOpen(false);
     setActiveTab(tab);
     document.getElementById("tab-container")?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  /** Abre um artigo pelo endereço (com histórico do navegador). */
+  const openArticle = (slug: string) => {
+    if (!slug) return;
+    window.history.pushState({}, "", `${BLOG_ROUTE_PREFIX}${encodeURIComponent(slug)}`);
+    setActiveTab("blog");
+    void loadPublishedBlogPostBySlug(slug);
+  };
+
+  /** Link de verdade (o Google segue); no clique normal, navega sem recarregar. */
+  const linkClick = (handler: () => void) => (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    handler();
   };
 
   // Fetch Santo do Dia
@@ -1045,8 +1075,14 @@ const handleStudyTopicChange = (topic: string) => {
 
   // Pre-fill chat with request to study prayer or study topic
   const startChatWithPrompt = (prompt: string) => {
-    setChatPrompt(prompt);
+    setSelectedBlogPost(null);
+    setSelectedPrayer(null);
     setActiveTab("chat");
+    if (!isSignedIn) {
+      requestLogin();
+      return;
+    }
+    setChatPrompt(prompt);
     // Clear prompt shortly after to avoid endless loop triggers
     setTimeout(() => setChatPrompt(""), 500);
   };
@@ -1097,15 +1133,18 @@ return (
     }`}
     id="app-container"
   >
-    {authChecked && showAuthModal && (
+    {showAuthModal && (
       <AuthModal
         onClose={() => {
           setShowAuthModal(false);
           // O perfil acabou de ser criado/sincronizado no login: carrega já os créditos.
           void reloadUserProfile();
+          showToast("success", "Bem-vindo(a) de volta!", "A paz de Cristo! Você já pode conversar com o Irmão Teófilo.", 4500);
         }}
+        onDismiss={() => setShowAuthModal(false)}
       />
     )}
+    <Toasts toasts={toasts} onDismiss={dismissToast} />
 
     {showSupportModal && (
       <div
@@ -1247,279 +1286,42 @@ return (
 
 
           {/* Navigation Links */}
-          <nav className="space-y-1 overflow-y-auto max-h-[60vh] pr-1" id="sidebar-nav">
+          <nav className="space-y-1 overflow-y-auto max-h-[60vh] pr-1" id="sidebar-nav" aria-label="Seções do site">
             <div className={`text-[10px] uppercase tracking-widest font-bold mb-3 px-3 ${isDarkMode ? "text-stone-400" : "text-nature-muted"}`}>
               Módulos e Recursos
             </div>
-            
-            <button 
-              
-
-onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("home");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-}}
-
-
-
-
-
+            {NAV_ITEMS.filter((item) => !item.adminOnly || userProfile?.role === "admin").map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.tab;
+              return (
+                <a
+                  key={item.tab}
+                  href={TAB_ROUTES[item.tab]}
+                  onClick={linkClick(() => navigateTo(item.tab))}
+                  aria-current={active ? "page" : undefined}
+                  className={`mc-nav-link w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
+                    active
+                      ? (isDarkMode ? "mc-nav-active bg-stone-800 text-white shadow-xs border border-stone-700" : "mc-nav-active bg-white text-nature-primary shadow-xs border border-nature-border")
+                      : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
+                  }`}
+                  id={`nav-${item.tab}-btn`}
+                >
+                  <Icon className={`w-4 h-4 shrink-0 ${item.adminOnly ? "text-amber-600" : "text-nature-primary"}`} />
+                  {item.label}
+                </a>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setShowSupportModal(true)}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-                activeTab === "home" 
-                  ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
-                  : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
+                isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]"
               }`}
-              id="nav-home-btn"
+              id="nav-support-btn"
             >
-              <Home className="w-4 h-4 shrink-0 text-nature-primary" />
-              Início / Dashboard
+              <LifeBuoy className="w-4 h-4 shrink-0 text-nature-primary" />
+              Suporte
             </button>
-
-            <button 
-              
-
-onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("chat");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-}}
-
-
-
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-                activeTab === "chat" 
-                  ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
-                  : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
-              }`}
-              id="nav-chat-btn"
-            >
-              <MessageSquare className="w-4 h-4 shrink-0 text-nature-primary" />
-              Diálogo Espiritual
-            </button>
-
-           
-<button
-  onClick={() => {
-    /* endereço atualizado pelo efeito de rotas */
-
-    setActiveTab("liturgia");
-    setSelectedPrayer(null);
-    setSelectedBlogPost(null);
-  }}
-  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-    activeTab === "liturgia"
-      ? isDarkMode
-        ? "bg-stone-800 text-white shadow-xs border border-stone-700"
-        : "bg-white text-nature-primary shadow-xs border border-nature-border"
-      : isDarkMode
-        ? "text-stone-400 hover:bg-stone-800/50"
-        : "text-nature-secondary hover:bg-[#EAE5D8]"
-  }`}
-  id="nav-liturgia-btn"
->
-  <Calendar className="w-4 h-4 shrink-0 text-nature-primary" />
-  Liturgia Diária
-</button>
-
-            <button 
-              onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("santo");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-}}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-                activeTab === "santo" 
-                  ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
-                  : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
-              }`}
-              id="nav-santo-btn"
-            >
-              <Sparkles className="w-4 h-4 shrink-0 text-nature-primary" />
-              Santo do Dia
-            </button>
-
-            <button 
-              onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("estudos");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-}}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-                activeTab === "estudos" 
-                  ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
-                  : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
-              }`}
-              id="nav-estudos-btn"
-            >
-              <BookOpen className="w-4 h-4 shrink-0 text-nature-primary" />
-              Guia de Estudos (Bíblia/CIC)
-            </button>
-
-            <button 
-onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("oracoes");
-  setSelectedBlogPost(null);
-}}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-                activeTab === "oracoes" 
-                  ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
-                  : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
-              }`}
-              id="nav-oracoes-btn"
-            >
-              <Heart className="w-4 h-4 shrink-0 text-nature-primary" />
-              Devocionário (Orações)
-            </button>
-
-            <button 
-              
-
-
-onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("blog");
-  setSelectedPrayer(null);
-}}
-
-
-
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-                activeTab === "blog" 
-                  ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
-                  : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
-              }`}
-              id="nav-blog-btn"
-            >
-              <FileText className="w-4 h-4 shrink-0 text-nature-primary" />
-              Artigos & Formação
-            </button>
-
-
-
-
-
-
-
-
-<button
-  type="button"
-  onClick={() => setShowSupportModal(true)}
-  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-    isDarkMode
-      ? "text-stone-400 hover:bg-stone-800/50"
-      : "text-nature-secondary hover:bg-[#EAE5D8]"
-  }`}
-  id="nav-support-btn"
->
-  <LifeBuoy className="w-4 h-4 shrink-0 text-nature-primary" />
-  Suporte
-</button>
-
-
-
-
-
-
-
-
-
-
-
-
-
-            <button 
-
-
-onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("donations");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-}}
-
-
-
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-                activeTab === "donations" 
-                  ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
-                  : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
-              }`}
-              id="nav-donations-btn"
-            >
-              <Gift className="w-4 h-4 shrink-0 text-nature-primary" />
-              Doações & Ofertas
-            </button>
-
-            <button 
-
-
-onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("profile");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-}}
-
-
-
-
-
-               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-                activeTab === "profile" 
-                  ? (isDarkMode ? "bg-stone-800 text-white shadow-xs border border-stone-700" : "bg-white text-nature-primary shadow-xs border border-nature-border") 
-                  : (isDarkMode ? "text-stone-400 hover:bg-stone-800/50" : "text-nature-secondary hover:bg-[#EAE5D8]")
-              }`}
-              id="nav-profile-btn"
-            >
-              <User className="w-4 h-4 shrink-0 text-nature-primary" />
-              Perfil & Ofertas
-            </button>
-
-
-
-{userProfile?.role === "admin" && (
-  <button
-    onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("admin");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-}}
-    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all duration-200 text-left ${
-      activeTab === "admin"
-        ? isDarkMode
-          ? "bg-stone-800 text-white shadow-xs border border-stone-700"
-          : "bg-white text-nature-primary shadow-xs border border-nature-border"
-        : isDarkMode
-          ? "text-stone-400 hover:bg-stone-800/50"
-          : "text-nature-secondary hover:bg-[#EAE5D8]"
-    }`}
-    id="nav-admin-btn"
-  >
-    <Shield className="w-4 h-4 shrink-0 text-amber-600" />
-    Painel Admin
-  </button>
-)}
-
-
-
-
-           
           </nav>
 
         </div>
@@ -1553,6 +1355,7 @@ onClick={() => {
   <button
     type="button"
     onClick={() => setIsMobileMenuOpen(true)}
+    aria-label="Abrir menu"
     className={`p-2 rounded-lg border ${
       isDarkMode
         ? "bg-stone-800 border-stone-700 text-stone-100"
@@ -1562,9 +1365,9 @@ onClick={() => {
     <Menu className="w-5 h-5" />
   </button>
 
-  <span className="font-serif text-sm font-bold">
+  <a href="/" onClick={linkClick(() => navigateTo("home"))} className="font-serif text-sm font-bold">
     Manual Católico
-  </span>
+  </a>
 </div>
 
 
@@ -1583,9 +1386,23 @@ onClick={() => {
           {/* Right items: Current Date & Theme Toggle */}
           <div className="flex items-center gap-4" id="header-actions">
 
+{!isSignedIn && authChecked && (
+  <button
+    type="button"
+    onClick={requestLogin}
+    className="mc-cta flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold bg-nature-primary"
+    id="header-login-btn"
+  >
+    <LogIn className="w-4 h-4" />
+    Entrar
+  </button>
+)}
 {firebaseUser && (
   <button
-    onClick={() => signOut(auth)}
+    onClick={() => {
+      void signOut(auth);
+      showToast("info", "Você saiu da sua conta", "Volte sempre. Que Deus te abençoe!", 3500);
+    }}
     className={`rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${
       isDarkMode
         ? "bg-stone-800 border-stone-700 text-stone-200 hover:bg-stone-700"
@@ -1667,194 +1484,46 @@ onClick={() => {
 
 
 
-              <nav className="flex-1 overflow-y-auto p-4 space-y-1">
-
+              <nav className="flex-1 overflow-y-auto p-4 space-y-1" aria-label="Seções do site">
+                {NAV_ITEMS.filter((item) => !item.adminOnly || userProfile?.role === "admin").map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <a
+                      key={item.tab}
+                      href={TAB_ROUTES[item.tab]}
+                      onClick={linkClick(() => navigateTo(item.tab))}
+                      aria-current={activeTab === item.tab ? "page" : undefined}
+                      className={`w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10 ${activeTab === item.tab ? "mc-nav-active" : ""}`}
+                    >
+                      <Icon className={`h-5 w-5 ${item.adminOnly ? "text-amber-600" : ""}`} />
+                      {item.mobileLabel || item.label}
+                    </a>
+                  );
+                })}
                 <button
                   type="button"
                   onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("home");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-  setIsMobileMenuOpen(false);
-}}
+                    setIsMobileMenuOpen(false);
+                    setShowSupportModal(true);
+                  }}
                   className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
-                  <Home className="h-5 w-5" />
-                  Início / Dashboard
+                  <LifeBuoy className="h-5 w-5" />
+                  Suporte
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("chat");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-  setIsMobileMenuOpen(false);
-}}
-                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
-                >
-                  <MessageSquare className="h-5 w-5" />
-                  Diálogo Espiritual
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("liturgia");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-  setIsMobileMenuOpen(false);
-}}
-                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
-                >
-                  <Calendar className="h-5 w-5" />
-                  Liturgia Diária
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("santo");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-  setIsMobileMenuOpen(false);
-}}
-                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
-                >
-                  <Sparkles className="h-5 w-5" />
-                  Santo do Dia
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("estudos");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-  setIsMobileMenuOpen(false);
-}}
-                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
-                >
-                  <BookOpen className="h-5 w-5" />
-                  Guia de Estudos
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("oracoes");
-  setSelectedBlogPost(null);
-  setIsMobileMenuOpen(false);
-}}
-                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
-                >
-                  <Heart className="h-5 w-5" />
-                  Devocionário
-                </button>
-
-                <button
-                  type="button"
-                  
-
-
-onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("blog");
-  setSelectedPrayer(null);
-  setIsMobileMenuOpen(false);
-}}
-
-
-
-
-                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
-                >
-                  <FileText className="h-5 w-5" />
-                  Artigos & Formação
-                </button>
-
-
-
-
-<button
-  type="button"
-  onClick={() => {
-    setIsMobileMenuOpen(false);
-    setShowSupportModal(true);
-  }}
-  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
->
-  <LifeBuoy className="h-5 w-5" />
-  Suporte
-</button>
-
-
-
-
-
-                <button
-                  type="button"
-                  onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("donations");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-  setIsMobileMenuOpen(false);
-}}
-                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
-                >
-                  <Gift className="h-5 w-5" />
-                  Doações & Ofertas
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("profile");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-  setIsMobileMenuOpen(false);
-}}
-                  className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
-                >
-                  <User className="h-5 w-5" />
-                  Perfil & Comprar Créditos
-                </button>
-
-                {userProfile?.role === "admin" && (
+                {!isSignedIn && (
                   <button
                     type="button"
                     onClick={() => {
-  /* endereço atualizado pelo efeito de rotas */
-
-  setActiveTab("admin");
-  setSelectedPrayer(null);
-  setSelectedBlogPost(null);
-  setIsMobileMenuOpen(false);
-}}
-                    className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                      setIsMobileMenuOpen(false);
+                      requestLogin();
+                    }}
+                    className="mc-cta w-full flex items-center justify-center gap-2 rounded-xl px-4 py-3 mt-3 font-bold bg-nature-primary"
                   >
-                    <Shield className="h-5 w-5 text-amber-600" />
-                    Painel Admin
+                    <LogIn className="h-5 w-5" />
+                    Entrar ou criar conta
                   </button>
                 )}
-
               </nav>
 
 
@@ -1871,7 +1540,8 @@ onClick={() => {
 
 
         {/* Main Workspace content */}
-        <div className="flex-1 overflow-y-auto p-4 md:p-8 animate-fade-in" id="tab-container">
+        <div className="flex-1 overflow-y-auto p-4 md:p-8" id="tab-container">
+          <div key={`${activeTab}:${selectedBlogPost?.slug || ""}:${selectedPrayer?.id || ""}`} className="mc-page">
 
 
 
@@ -1887,14 +1557,18 @@ onClick={() => {
               liturgia={liturgia}
               loadingSaint={loadingSanto}
               loadingLiturgia={loadingLiturgia}
+              latestArticles={publishedBlogPosts.slice(0, 4)}
+              loadingArticles={loadingPublishedBlogPosts}
+              onOpenArticle={openArticle}
               onNavigateToTab={(tab, arg) => {
+                const prayerFromHome = tab === "oracoes" && arg ? TRADITIONAL_PRAYERS.find((p) => p.id === arg) || null : null;
                 if (tab === "estudos" && arg) {
                   handleStudyTopicChange(arg);
-                } else if (tab === "blog" && arg) {
-                  setSelectedBlogPost(arg);
-                } else if (tab === "oracoes" && arg) {
+                } else if (tab === "oracoes" && arg && !prayerFromHome) {
                   setSelectedPrayerCategory(arg);
                 }
+                if (tab === "chat" && !isSignedIn) requestLogin();
+                setSelectedPrayer(prayerFromHome);
                 setActiveTab(tab);
               }}
               isDarkMode={isDarkMode}
@@ -1908,6 +1582,9 @@ onClick={() => {
 
 <TeofiloChat
   initialPrompt={chatPrompt}
+  isSignedIn={isSignedIn}
+  onRequestLogin={requestLogin}
+  onBuyCredits={() => navigateTo("profile")}
   onCreditsChange={(remainingCredits) => {
     setOffers(remainingCredits);
 
@@ -1940,7 +1617,15 @@ onClick={() => {
           
 
 {/* TAB: PERFIL / COMPRA DE OFERTAS */}
-{activeTab === "profile" && (
+{activeTab === "profile" && !isSignedIn && (
+  <SignInRequired
+    title="Entre para ver seu perfil"
+    text="No perfil você acompanha seus créditos, compra planos, vê o histórico e as orações favoritas."
+    onLogin={requestLogin}
+  />
+)}
+
+{activeTab === "profile" && isSignedIn && (
   <UserProfile
     isDarkMode={isDarkMode}
     setIsDarkMode={setIsDarkMode}
@@ -1951,13 +1636,16 @@ onClick={() => {
     userLogs={userLogs}
     isPremium={offers >= 200}
     userProfile={userProfile}
+    onNotify={showToast}
+    onProfileRefresh={reloadUserProfile}
     onNavigateToTab={(tab, arg) => {
+      const prayer = tab === "oracoes" && arg ? TRADITIONAL_PRAYERS.find((p) => p.id === arg) || null : null;
       if (tab === "estudos" && arg) {
         handleStudyTopicChange(arg);
-      } else if (tab === "oracoes" && arg) {
+      } else if (tab === "oracoes" && arg && !prayer) {
         setSelectedPrayerCategory(arg);
       }
-
+      setSelectedPrayer(prayer);
       setActiveTab(tab);
     }}
     config={config}
@@ -1967,6 +1655,14 @@ onClick={() => {
 
 
           {/* TAB: ADMIN PANEL */}
+          {activeTab === "admin" && userProfile?.role !== "admin" && (
+            <SignInRequired
+              title={isSignedIn ? "Acesso restrito" : "Entre como administrador"}
+              text={isSignedIn ? "Esta área é exclusiva da administração do Manual Católico." : "O painel administrativo exige login com uma conta de administrador."}
+              onLogin={isSignedIn ? undefined : requestLogin}
+            />
+          )}
+
           {activeTab === "admin" && userProfile?.role === "admin" && (
   <AdminPanel
     config={config}
@@ -1983,7 +1679,7 @@ onClick={() => {
             <div className="max-w-4xl mx-auto space-y-6 animate-fade-in" id="liturgia-tab-pane">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-6 shadow-xs">
                 <div>
-                  <h2 className="font-serif text-2xl font-bold text-nature-heading">Liturgia Diária</h2>
+                  <h1 className="font-serif text-2xl font-bold text-nature-heading">Liturgia Diária</h1>
                   <p className="text-sm text-nature-secondary">Acompanhe a palavra sagrada da Igreja e medite diariamente.</p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2161,7 +1857,7 @@ onClick={() => {
             <div className="max-w-3xl mx-auto space-y-6 animate-fade-in" id="santo-tab-pane">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-6 shadow-xs">
                 <div>
-                  <h2 className="font-serif text-2xl font-bold text-nature-heading">Santo do Dia</h2>
+                  <h1 className="font-serif text-2xl font-bold text-nature-heading">Santo do Dia</h1>
                   <p className="text-sm text-nature-secondary">Conheça o exemplo heróico de santidade, virtude e fé daqueles que nos precederam.</p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2265,7 +1961,7 @@ onClick={() => {
             <div className="max-w-4xl mx-auto space-y-6 animate-fade-in" id="estudos-tab-pane">
               <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-6 shadow-xs space-y-4">
                 <div>
-                  <h2 className="font-serif text-2xl font-bold text-nature-heading">Guia Temático de Estudos</h2>
+                  <h1 className="font-serif text-2xl font-bold text-nature-heading">Guia Temático de Estudos</h1>
                   <p className="text-sm text-nature-secondary">Estude temas fundamentais da doutrina, teologia e moral católica de forma ordenada e aprofundada.</p>
                 </div>
                 
@@ -2412,7 +2108,11 @@ onClick={() => {
               <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-6 shadow-xs space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
-                    <h2 className="font-serif text-2xl font-bold text-nature-heading">Devocionário Católico</h2>
+                    {selectedPrayer ? (
+                      <h2 className="font-serif text-2xl font-bold text-nature-heading">Devocionário Católico</h2>
+                    ) : (
+                      <h1 className="font-serif text-2xl font-bold text-nature-heading">Orações Católicas — Devocionário</h1>
+                    )}
                     <p className="text-sm text-nature-secondary">Coleção de orações tradicionais, salmos e súplicas da herança de fé.</p>
                   </div>
                   
@@ -2431,7 +2131,7 @@ onClick={() => {
 
                 {/* Category selectors */}
                 <div className="flex flex-wrap gap-2 pt-3 border-t border-nature-border/60" id="prayer-category-tabs">
-                  {["Todos", "Diárias", "Marianas", "Ao Espírito Santo", "Devocionais", "Salmos"].map((cat) => (
+                  {["Todos", "Diárias", "Marianas", "Ao Espírito Santo", "Devocionais", "Novenas", "Salmos"].map((cat) => (
                     <button
                       key={cat}
                       onClick={() => { setSelectedPrayerCategory(cat); setSelectedPrayer(null); }}
@@ -2457,9 +2157,38 @@ onClick={() => {
                     ← Voltar ao Devocionário
                   </button>
 
+                  <div className="flex justify-end gap-2 -mt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleFavorite(selectedPrayer)}
+                      className={`mc-fav-btn flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold ${favorites.some((f) => f.id === selectedPrayer.id) ? "mc-fav-on" : ""}`}
+                      aria-pressed={favorites.some((f) => f.id === selectedPrayer.id)}
+                    >
+                      <Heart className="w-4 h-4" />
+                      {favorites.some((f) => f.id === selectedPrayer.id) ? "Nos favoritos" : "Favoritar"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const url = `${window.location.origin}${PRAYER_PREFIX}${encodeURIComponent(selectedPrayer.id)}`;
+                        try {
+                          if (navigator.share) await navigator.share({ title: selectedPrayer.title, url });
+                          else {
+                            await navigator.clipboard.writeText(url);
+                            showToast("success", "Link copiado", "Envie para quem você quiser.", 3000);
+                          }
+                        } catch { /* compartilhamento cancelado */ }
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold"
+                    >
+                      <Share2 className="w-4 h-4" />
+                      Compartilhar
+                    </button>
+                  </div>
+
                   <div className="text-center space-y-1 pb-4 border-b border-nature-border/60">
                     <span className="text-[9px] uppercase tracking-widest font-bold text-nature-muted">{selectedPrayer.category}</span>
-                    <h3 className="font-serif text-2xl font-bold text-nature-heading">{selectedPrayer.title}</h3>
+                    <h1 className="font-serif text-2xl font-bold text-nature-heading">{selectedPrayer.title}</h1>
                     {selectedPrayer.latinTitle && (
                       <p className="text-xs text-nature-secondary italic font-serif">"{selectedPrayer.latinTitle}"</p>
                     )}
@@ -2499,12 +2228,16 @@ onClick={() => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4" id="prayers-grid">
                   {filteredPrayers.length > 0 ? (
                     filteredPrayers.map((p) => (
-                      <div 
+                      <a 
                         key={p.id}
-                        onClick={() => setSelectedPrayer(p)}
-                        className="bg-white dark:bg-stone-900 border border-nature-border hover:border-nature-primary rounded-2xl p-5 cursor-pointer shadow-xs hover:shadow-sm transition-all duration-200 flex flex-col justify-between h-44 group"
+                        href={`${PRAYER_PREFIX}${encodeURIComponent(p.id)}`}
+                        onClick={linkClick(() => setSelectedPrayer(p))}
+                        className="mc-shine bg-white dark:bg-stone-900 border border-nature-border hover:border-nature-primary rounded-2xl p-5 cursor-pointer shadow-xs hover:shadow-sm transition-all duration-200 flex flex-col justify-between min-h-44 group relative"
                         id={`prayer-card-${p.id}`}
                       >
+                        {favorites.some((f) => f.id === p.id) && (
+                          <Heart className="mc-fav-badge absolute top-3 right-3 w-4 h-4" aria-label="Nos favoritos" />
+                        )}
                         <div>
                           <div className="flex justify-between items-center mb-2">
                             <span className="text-[9px] uppercase tracking-wider text-nature-muted font-bold px-2 py-0.5 rounded-full bg-nature-bg dark:bg-stone-850">
@@ -2528,7 +2261,7 @@ onClick={() => {
                           <span>Toque para ver a oração completa</span>
                           <ArrowRight className="w-3 h-3 text-nature-primary group-hover:translate-x-1 transition-transform" />
                         </div>
-                      </div>
+                      </a>
                     ))
                   ) : (
                     <div className="col-span-2 bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-8 text-center">
@@ -2680,6 +2413,33 @@ onClick={() => {
                       </div>
                     </div>
 
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const url = `${window.location.origin}${BLOG_ROUTE_PREFIX}${encodeURIComponent(selectedBlogPost.slug)}`;
+                          try {
+                            if (navigator.share) await navigator.share({ title: selectedBlogPost.title, url });
+                            else {
+                              await navigator.clipboard.writeText(url);
+                              showToast("success", "Link copiado", "Compartilhe este artigo com quem precisa.", 3000);
+                            }
+                          } catch { /* cancelado */ }
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold"
+                      >
+                        <Share2 className="w-4 h-4" /> Compartilhar
+                      </button>
+                      <a
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold"
+                        href={`https://wa.me/?text=${encodeURIComponent(`${selectedBlogPost.title} — ${window.location.origin}${BLOG_ROUTE_PREFIX}${encodeURIComponent(selectedBlogPost.slug)}`)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Enviar no WhatsApp
+                      </a>
+                    </div>
+
                     <div className="max-w-none text-nature-text dark:text-stone-200" id="blog-article-content">
                       <ChatMarkdown content={selectedBlogPost.content} headingOffset={0} className="text-[15px]" />
                     </div>
@@ -2711,9 +2471,7 @@ onClick={() => {
                       posts={blogPosts}
                       onOpen={(post) => {
                         if (!post.slug) return;
-                        window.history.pushState({}, "", `${BLOG_ROUTE_PREFIX}${encodeURIComponent(post.slug)}`);
-                        void loadPublishedBlogPostBySlug(post.slug);
-                        document.getElementById("blog-detail-pane")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        openArticle(post.slug);
                       }}
                     />
 
@@ -2741,7 +2499,7 @@ onClick={() => {
                 <div className="space-y-6">
                   <div className="bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-6 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                     <div>
-                      <h2 className="font-serif text-2xl font-bold text-nature-heading">Artigos & Formação</h2>
+                      <h1 className="font-serif text-2xl font-bold text-nature-heading">Artigos & Formação</h1>
                       <p className="text-sm text-nature-secondary">Aprofunde-se na teologia, história, doutrina e mística católica com textos selecionados.</p>
                     </div>
                     
@@ -2760,8 +2518,10 @@ onClick={() => {
 
 
 {loadingPublishedBlogPosts && (
-  <div className="py-10 text-center">
-    Carregando artigos...
+  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" aria-label="Carregando artigos">
+    {[0, 1, 2].map((n) => (
+      <div key={n} className="mc-skeleton h-72 rounded-2xl" />
+    ))}
   </div>
 )}
 
@@ -2776,27 +2536,13 @@ onClick={() => {
 
 
 
-                   {filteredBlogPosts.length > 0 ? (
+                   {loadingPublishedBlogPosts ? null : filteredBlogPosts.length > 0 ? (
                       filteredBlogPosts.map((post) => (
-                        <div 
+                        <a 
                           key={post.id}
-                         
-
-
-
-onClick={() => {
-  const articlePath = `${BLOG_ROUTE_PREFIX}${encodeURIComponent(
-    post.slug
-  )}`;
-
-  window.history.pushState({}, "", articlePath);
-
-  void loadPublishedBlogPostBySlug(post.slug);
-}}
-
-
-
-                          className="bg-white dark:bg-stone-900 border border-nature-border hover:border-nature-primary rounded-2xl overflow-hidden shadow-xs hover:shadow-sm cursor-pointer transition-all duration-200 flex flex-col h-full group"
+                          href={`${BLOG_ROUTE_PREFIX}${encodeURIComponent(post.slug)}`}
+                          onClick={linkClick(() => openArticle(post.slug))}
+                          className="mc-shine bg-white dark:bg-stone-900 border border-nature-border hover:border-nature-primary rounded-2xl overflow-hidden shadow-xs hover:shadow-sm cursor-pointer transition-all duration-200 flex flex-col h-full group"
                           id={`blog-card-${post.id}`}
                         >
                           {post.imageUrl && (
@@ -2852,7 +2598,7 @@ onClick={() => {
                               </span>
                             </div>
                           </div>
-                        </div>
+                        </a>
                       ))
                     ) : (
                       <div className="col-span-3 bg-white dark:bg-stone-900 border border-nature-border rounded-2xl p-8 text-center">
@@ -2874,6 +2620,7 @@ onClick={() => {
           {activeTab === "contato" && <ContactPage isDarkMode={isDarkMode} />}
           {activeTab === "naoencontrado" && <NotFoundPage isDarkMode={isDarkMode} onHome={() => navigateTo("home")} />}
 
+          </div>
           <SiteFooter isDarkMode={isDarkMode} onNavigate={navigateTo} />
         </div>
       </div>

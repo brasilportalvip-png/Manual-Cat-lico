@@ -12,7 +12,8 @@ import {
   Gift
 } from "lucide-react";
 import { Saint, Liturgy, BlogPost } from "../types";
-import { BLOG_POSTS } from "../data/blog";
+import { TRADITIONAL_PRAYERS } from "../data/prayers";
+import { ARTICLE_PREFIX, PRAYER_PREFIX } from "../site/routes";
 
 interface HomeDashboardProps {
   saint: Saint | null;
@@ -21,6 +22,24 @@ interface HomeDashboardProps {
   loadingLiturgia: boolean;
   onNavigateToTab: (tab: string, arg?: any) => void;
   isDarkMode: boolean;
+  latestArticles: BlogPost[];
+  loadingArticles: boolean;
+  onOpenArticle: (slug: string) => void;
+}
+
+/** Clique normal navega sem recarregar; Ctrl/Cmd+clique abre em nova aba. */
+function plainClick(event: React.MouseEvent, handler: () => void) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  handler();
+}
+
+/** Saudação conforme a hora em Brasília. */
+function greeting(): string {
+  const hour = Number(new Intl.DateTimeFormat("pt-BR", { hour: "numeric", hour12: false, timeZone: "America/Sao_Paulo" }).format(new Date()));
+  if (hour < 12) return "Bom dia";
+  if (hour < 18) return "Boa tarde";
+  return "Boa noite";
 }
 
 export default function HomeDashboard({
@@ -29,16 +48,16 @@ export default function HomeDashboard({
   loadingSaint,
   loadingLiturgia,
   onNavigateToTab,
-  isDarkMode
+  isDarkMode,
+  latestArticles,
+  loadingArticles,
+  onOpenArticle,
 }: HomeDashboardProps) {
 
-  const latestArticles = BLOG_POSTS.slice(0, 2);
-
-  // Daily prayer of the day (stable fallback)
-  const dailyPrayer = {
-    title: "Ato de Consagração ao Sagrado Coração",
-    text: "Divino Coração de Jesus, por meio do Coração Imaculado de Maria, eu Vos ofereço as minhas orações, trabalhos, alegrias e sofrimentos deste dia, em união com o Santo Sacrifício da Missa em todo o mundo, pela salvação das almas, em reparação dos pecados e pela vinda do Vosso Reino. Amém."
-  };
+  // Oração do dia: muda a cada dia (mesma para todos no mesmo dia).
+  const dayNumber = Math.floor(Date.now() / 86_400_000);
+  const shortPrayers = TRADITIONAL_PRAYERS.filter((p) => p.category !== "Novenas" && p.text.length < 1200);
+  const dailyPrayer = shortPrayers[dayNumber % shortPrayers.length] || TRADITIONAL_PRAYERS[0];
 
   return (
     <div className="max-w-5xl mx-auto space-y-8 animate-fade-in" id="home-dashboard">
@@ -59,9 +78,10 @@ export default function HomeDashboard({
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-nature-primary text-white shadow-xs">
             <span>†</span> Manual Católico e Direção Espiritual
           </div>
-          <h2 className="mc-title-shine font-serif text-3xl md:text-5xl font-bold tracking-tight leading-tight pb-1">
-            A paz de Cristo, meus irmãos!
-          </h2>
+          <p className="text-xs font-bold uppercase tracking-[0.25em] text-amber-700">{greeting()}! A paz de Cristo.</p>
+          <h1 className="mc-title-shine font-serif text-3xl md:text-5xl font-bold tracking-tight leading-tight pb-1">
+            Manual Católico: liturgia, santo do dia e orações
+          </h1>
           <p className="text-sm md:text-base text-nature-secondary leading-relaxed max-w-lg">
             Estude as Sagradas Escrituras, acompanhe a liturgia diária da Igreja e converse com o <strong>Irmão Teófilo</strong>, conselheiro de fé e doutrina, sempre pronto a orientar você no caminho de Cristo.
           </p>
@@ -226,12 +246,13 @@ export default function HomeDashboard({
             </p>
           </div>
           <div className="pt-4 mt-2">
-            <button 
-              onClick={() => onNavigateToTab("oracoes")}
+            <a 
+              href={`${PRAYER_PREFIX}${encodeURIComponent(dailyPrayer.id)}`}
+              onClick={(event) => plainClick(event, () => onNavigateToTab("oracoes", dailyPrayer.id))}
               className="text-xs text-nature-primary font-bold hover:underline flex items-center gap-1"
             >
-              Ir para o Devocionário <ArrowRight className="w-3 h-3" />
-            </button>
+              Ver no Devocionário <ArrowRight className="w-3 h-3" />
+            </a>
           </div>
         </div>
 
@@ -305,10 +326,15 @@ export default function HomeDashboard({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6" id="dashboard-articles-grid">
+          {loadingArticles && latestArticles.length === 0 && [0, 1].map((n) => <div key={n} className="mc-skeleton h-64 rounded-2xl" />)}
+          {!loadingArticles && latestArticles.length === 0 && (
+            <p className="text-xs text-nature-secondary italic">Os artigos estarão disponíveis em instantes.</p>
+          )}
           {latestArticles.map((post) => (
-            <div 
+            <a 
               key={post.id}
-              onClick={() => onNavigateToTab("blog", post)}
+              href={`${ARTICLE_PREFIX}${encodeURIComponent(post.slug)}`}
+              onClick={(event) => plainClick(event, () => onOpenArticle(post.slug))}
               className={`mc-shine border rounded-2xl overflow-hidden shadow-xs hover:shadow-sm cursor-pointer transition-all duration-200 flex flex-col h-full group ${
                 isDarkMode ? "bg-stone-900 border-stone-800" : "bg-white border-nature-border"
               }`}
@@ -318,8 +344,13 @@ export default function HomeDashboard({
                 <div className="h-40 overflow-hidden relative border-b border-nature-border shrink-0">
                   <img 
                     src={post.imageUrl} 
-                    alt={post.title} 
-                    className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-300"
+                    alt={post.imageAlt || post.title} 
+                    loading="lazy"
+                    decoding="async"
+                    width={640}
+                    height={360}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                   />
                   <div className="absolute top-3 left-3">
                     <span className="px-2.5 py-1 rounded-lg text-[9px] font-bold bg-nature-primary text-white shadow-xs">
@@ -339,10 +370,10 @@ export default function HomeDashboard({
                   </p>
                 </div>
                 <span className="text-[10px] text-nature-primary font-bold inline-flex items-center gap-1 pt-2">
-                  Ler Formação Espiritual <ArrowRight className="w-3 h-3 group-hover:translate-x-1 transition-transform" />
+                  Ler artigo <ArrowRight className="w-3 h-3 group-hover:translate-x-1 transition-transform" />
                 </span>
               </div>
-            </div>
+            </a>
           ))}
         </div>
       </section>
@@ -359,7 +390,7 @@ export default function HomeDashboard({
             <Gift className="w-5 h-5 text-nature-primary" /> Ajude a manter o Manual Católico no ar!
           </h3>
           <p className="text-xs text-nature-secondary max-w-xl leading-relaxed">
-            Nossa plataforma é livre de anúncios comerciais e depende unicamente da caridade de benfeitores. Colabore com qualquer valor ou adquira ofertas para apoiar os custos de manter o site no ar.
+            O Manual Católico é mantido pela caridade de benfeitores e por anúncios discretos. Colabore com qualquer valor para manter a liturgia, as orações e os artigos gratuitos para todos.
           </p>
         </div>
         <button

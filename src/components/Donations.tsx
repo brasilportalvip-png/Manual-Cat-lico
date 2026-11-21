@@ -7,7 +7,7 @@ import {
   Check,
   DollarSign,
 } from "lucide-react";
-import { Browser } from "@capacitor/browser";
+import { openCheckout } from "../site/checkout";
 
 // Mesmo endereço do site (produção, Preview da Vercel e app Android, que abre o site).
 const API_URL = "";
@@ -21,6 +21,7 @@ export default function Donations({ onDonate, isDarkMode }: DonationsProps) {
   const [donateAmount, setDonateAmount] = useState<string>("50.00");
   const [customAmount, setCustomAmount] = useState<string>("");
   const [donateStatus, setDonateStatus] = useState<"idle" | "submitting" | "success">("idle");
+  const [donateError, setDonateError] = useState("");
 
   const PRESETS = ["15.00", "30.00", "50.00", "100.00"];
 
@@ -37,15 +38,18 @@ const handleSubmitDonation = async (
   e.preventDefault();
 
   const finalAmt = Number(
-    customAmount || donateAmount
+    String(customAmount || donateAmount).replace(",", ".")
   );
+
+  setDonateError("");
 
   if (
     !Number.isFinite(finalAmt) ||
-    finalAmt < 1
+    finalAmt < 1 ||
+    finalAmt > 10000
   ) {
-    alert(
-      "Informe um valor de doação igual ou maior que R$ 1,00."
+    setDonateError(
+      "Informe um valor entre R$ 1,00 e R$ 10.000,00."
     );
     return;
   }
@@ -92,10 +96,7 @@ const handleSubmitDonation = async (
 
     onDonate(finalAmt);
 
-    await Browser.open({
-      url: data.checkoutUrl.trim(),
-      presentationStyle: "fullscreen",
-    });
+    await openCheckout(data.checkoutUrl);
 
     setDonateStatus("idle");
   } catch (error: unknown) {
@@ -111,7 +112,7 @@ const handleSubmitDonation = async (
 
 
 
-    alert(
+    setDonateError(
       error instanceof Error
         ? error.message
         : "Não foi possível abrir o Mercado Pago."
@@ -157,9 +158,9 @@ return (
       Manual Católico
     </p>
 
-    <h2 className="mt-2 font-serif text-2xl font-bold leading-tight text-nature-heading sm:text-3xl md:text-4xl">
+    <h1 className="mt-2 font-serif text-2xl font-bold leading-tight text-nature-heading sm:text-3xl md:text-4xl">
       Seja um Benfeitor desta Missão
-    </h2>
+    </h1>
 
     <p className="mt-4 max-w-xl text-sm leading-relaxed text-nature-secondary sm:text-base">
       O Manual Católico é uma obra de evangelização digital criada para
@@ -210,7 +211,7 @@ return (
             <div className="flex gap-3">
               <span className="text-nature-primary font-bold">✔</span>
               <p className="leading-relaxed">
-                <strong>Prestação de Contas</strong>: Em breve disponibilizaremos um relatório financeiro transparente das despesas e doações recebidas pelo apostolado.
+                <strong>Pagamento Seguro</strong>: A doação é feita no checkout oficial do Mercado Pago (Pix, cartão ou boleto). Não recebemos nem guardamos dados do seu cartão.
               </p>
             </div>
 
@@ -270,6 +271,9 @@ return (
                     type="number"
                     step="0.01"
                     min="1.00"
+                    max="10000"
+                    inputMode="decimal"
+                    aria-label="Outro valor em reais"
                     placeholder="Digite o valor personalizado"
                     value={customAmount}
                     onChange={(e) => { setCustomAmount(e.target.value); setDonateAmount(""); }}
@@ -279,11 +283,15 @@ return (
                 </div>
               </div>
 
+              {donateError && (
+                <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{donateError}</p>
+              )}
+
               {/* Submit button */}
               <button
                 type="submit"
                 disabled={donateStatus === "submitting"}
-                className="w-full py-3 bg-nature-primary hover:bg-nature-heading text-white text-xs font-bold rounded-xl transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
+                className="mc-cta w-full py-3 bg-nature-primary hover:bg-nature-heading text-white text-xs font-bold rounded-xl transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
               >
                 {donateStatus === "submitting" ? (
                   <>

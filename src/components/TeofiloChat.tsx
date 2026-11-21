@@ -23,6 +23,8 @@ import {
   X,
   Shield,
   AlertCircle,
+  LogIn,
+  Coins,
 } from "lucide-react";
 import { Message } from "../types";
 import { auth } from "../firebase";
@@ -33,6 +35,9 @@ const API_URL = "";
 interface TeofiloChatProps {
   initialPrompt?: string;
   onCreditsChange?: (remainingCredits: number) => void;
+  isSignedIn?: boolean;
+  onRequestLogin?: () => void;
+  onBuyCredits?: () => void;
 }
 
 
@@ -45,7 +50,11 @@ interface TeofiloChatProps {
 export default function TeofiloChat({
   initialPrompt,
   onCreditsChange,
+  isSignedIn = true,
+  onRequestLogin,
+  onBuyCredits,
 }: TeofiloChatProps) {
+  const [errorKind, setErrorKind] = useState<"login" | "credits" | null>(null);
 
 
 
@@ -74,8 +83,14 @@ const justLoadedRef = useRef(false);
 
 // Carrega as conversas do usuário (e migra o histórico antigo, se houver)
 useEffect(() => {
-  const list = loadConversations(localStorage, userId);
-  const savedCurrent = localStorage.getItem(currentConversationKey(userId));
+  let list: Conversation[] = [];
+  let savedCurrent: string | null = null;
+  try {
+    list = loadConversations(localStorage, userId);
+    savedCurrent = localStorage.getItem(currentConversationKey(userId));
+  } catch {
+    list = [];
+  }
   const current = list.find((c) => c.id === savedCurrent) || list[0];
   setConversations(list);
   if (current) {
@@ -99,10 +114,10 @@ useEffect(() => {
   }
   setConversations((previous) => {
     const next = upsertConversation(previous, currentId, messages);
-    saveConversations(localStorage, userId, next);
+    try { saveConversations(localStorage, userId, next); } catch { /* sem espaço ou navegação privada */ }
     return next;
   });
-  localStorage.setItem(currentConversationKey(userId), currentId);
+  try { localStorage.setItem(currentConversationKey(userId), currentId); } catch { /* idem */ }
 }, [messages, currentId, userId]);
 
 const startNewConversation = () => {
@@ -162,17 +177,22 @@ const handleSendMessage = async (textToSend: string) => {
   }
 
   setError(null);
+  setErrorKind(null);
 
   const currentUser = auth.currentUser;
 
-  if (!currentUser) {
+  if (!currentUser || !currentUser.emailVerified) {
+    setInput(cleanText);
+    setErrorKind("login");
     setError(
-      "Você precisa estar conectado para conversar com o Irmão Teófilo."
+      "Entre na sua conta (é grátis) para conversar com o Irmão Teófilo."
     );
+    onRequestLogin?.();
     return;
   }
 
   setIsLoading(true);
+  let sentMessageId: string | null = null;
 
   try {
     const idToken = await currentUser.getIdToken();
@@ -188,6 +208,7 @@ const handleSendMessage = async (textToSend: string) => {
     };
 
     const updatedMessages = [...messages, userMsg];
+    sentMessageId = userMsg.id;
 
     setMessages(updatedMessages);
     setInput("");
@@ -229,6 +250,9 @@ if (!response.ok) {
   ) {
     onCreditsChange?.(data.remainingCredits);
   }
+
+  if (response.status === 402) setErrorKind("credits");
+  if (response.status === 401) setErrorKind("login");
 
   throw new Error(
     data?.error ||
@@ -308,6 +332,13 @@ setMessages((previousMessages) => [
   } catch (error: unknown) {
     console.error("Erro ao enviar mensagem:", error);
 
+    // A pergunta sem resposta volta para a caixa de texto (pode reenviar).
+    if (sentMessageId) {
+      const failedId = sentMessageId;
+      setMessages((previous) => previous.filter((message) => message.id !== failedId));
+      setInput(cleanText);
+    }
+
     setError(
       error instanceof Error
         ? error.message
@@ -329,7 +360,7 @@ setMessages((previousMessages) => [
     if (!window.confirm("Apagar esta conversa com o Irmão Teófilo? Esta ação não pode ser desfeita.")) return;
     const next = removeConversation(conversations, currentId);
     setConversations(next);
-    saveConversations(localStorage, userId, next);
+    try { saveConversations(localStorage, userId, next); } catch { /* ignora */ }
     setCurrentId(newConversationId());
     setMessages([]);
     setError(null);
@@ -574,9 +605,21 @@ setMessages((previousMessages) => [
             )}
 
             {error && (
-              <div className="p-4 bg-red-50 text-red-800 border border-red-200 rounded-xl flex items-center gap-3 max-w-2xl mx-auto" id="chat-error-alert">
-                <AlertCircle className="w-5 h-5 flex-shrink-0 text-red-600" />
-                <span className="text-sm font-medium">{error}</span>
+              <div className="p-4 bg-red-50 text-red-800 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center gap-3 max-w-2xl mx-auto" id="chat-error-alert">
+                <div className="flex items-center gap-3 flex-1">
+                  <AlertCircle className="w-5 h-5 flex-shrink-0 text-red-600" />
+                  <span className="text-sm font-medium">{error}</span>
+                </div>
+                {errorKind === "credits" && onBuyCredits && (
+                  <button type="button" onClick={onBuyCredits} className="mc-cta flex items-center justify-center gap-2 rounded-xl bg-nature-primary px-4 py-2 text-xs font-bold">
+                    <Coins className="w-4 h-4" /> Comprar créditos
+                  </button>
+                )}
+                {errorKind === "login" && onRequestLogin && (
+                  <button type="button" onClick={onRequestLogin} className="mc-cta flex items-center justify-center gap-2 rounded-xl bg-nature-primary px-4 py-2 text-xs font-bold">
+                    <LogIn className="w-4 h-4" /> Entrar
+                  </button>
+                )}
               </div>
             )}
             
@@ -589,6 +632,31 @@ setMessages((previousMessages) => [
 
 
 
+
+{error && messages.length === 0 && (
+  <div className="mx-3 sm:mx-4 mt-3 p-4 bg-red-50 text-red-800 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center gap-3" id="chat-error-alert-empty">
+    <div className="flex items-center gap-3 flex-1">
+      <AlertCircle className="w-5 h-5 flex-shrink-0 text-red-600" />
+      <span className="text-sm font-medium">{error}</span>
+    </div>
+    {errorKind === "login" && onRequestLogin && (
+      <button type="button" onClick={onRequestLogin} className="mc-cta flex items-center justify-center gap-2 rounded-xl bg-nature-primary px-4 py-2 text-xs font-bold">
+        <LogIn className="w-4 h-4" /> Entrar
+      </button>
+    )}
+    {errorKind === "credits" && onBuyCredits && (
+      <button type="button" onClick={onBuyCredits} className="mc-cta flex items-center justify-center gap-2 rounded-xl bg-nature-primary px-4 py-2 text-xs font-bold">
+        <Coins className="w-4 h-4" /> Comprar créditos
+      </button>
+    )}
+  </div>
+)}
+
+{!isSignedIn && messages.length === 0 && !error && (
+  <div className="mx-3 sm:mx-4 mt-3 rounded-xl border border-amber-500/50 p-3 text-center text-xs" id="chat-login-hint">
+    Para conversar, <button type="button" onClick={onRequestLogin} className="font-bold underline">entre ou crie sua conta grátis</button> — você ganha créditos de boas-vindas.
+  </div>
+)}
 
 {/* Input Form */}
 <form

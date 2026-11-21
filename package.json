@@ -1,11 +1,11 @@
 {
-  "name": "react-example",
+  "name": "manual-catolico",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.5.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=server-build/server.cjs",
+    "build": "vite build && node scripts/prepare-template.mjs && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=server-build/server.cjs",
     "start": "node server-build/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server-build server.js",

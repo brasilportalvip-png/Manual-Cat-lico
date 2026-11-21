@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
@@ -16,6 +17,7 @@ import {
   Lock,
   Mail,
   User,
+  X,
 } from "lucide-react";
 import { auth } from "../firebase";
 
@@ -30,7 +32,10 @@ import { auth } from "../firebase";
 const API_URL = "";
 
 interface AuthModalProps {
+  /** Chamado depois do login bem-sucedido. */
   onClose?: () => void;
+  /** Fechar sem entrar (o conteúdo público continua acessível). */
+  onDismiss?: () => void;
 }
 
 interface ApiErrorResponse {
@@ -40,7 +45,12 @@ interface ApiErrorResponse {
 
 function getOrCreateDeviceId(): string {
   const storageKey = "manual_catolico_device_id";
-  const existingDeviceId = localStorage.getItem(storageKey);
+  let existingDeviceId: string | null = null;
+  try {
+    existingDeviceId = localStorage.getItem(storageKey);
+  } catch {
+    existingDeviceId = null;
+  }
 
   if (existingDeviceId) {
     return existingDeviceId;
@@ -56,7 +66,11 @@ function getOrCreateDeviceId(): string {
           Math.random().toString(36).slice(2),
         ].join("-");
 
-  localStorage.setItem(storageKey, newDeviceId);
+  try {
+    localStorage.setItem(storageKey, newDeviceId);
+  } catch {
+    /* navegação privada: segue sem guardar */
+  }
 
   return newDeviceId;
 }
@@ -163,6 +177,7 @@ function getFirebaseErrorMessage(error: unknown): string {
 
 export default function AuthModal({
   onClose,
+  onDismiss,
 }: AuthModalProps) {
   const [mode, setMode] =
     useState<"login" | "register">("register");
@@ -183,6 +198,44 @@ export default function AuthModal({
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  const [resettingPassword, setResettingPassword] = useState(false);
+
+  // Esc fecha a janela.
+  useEffect(() => {
+    if (!onDismiss) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onDismiss();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onDismiss]);
+
+  const handleForgotPassword = async () => {
+    const normalizedEmail = email.trim().toLowerCase();
+    setError("");
+    setSuccess("");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setError("Digite seu e-mail no campo acima para receber o link de nova senha.");
+      return;
+    }
+    setResettingPassword(true);
+    try {
+      auth.languageCode = "pt-BR";
+      await sendPasswordResetEmail(auth, normalizedEmail);
+      setSuccess("Se existir uma conta com este e-mail, enviamos um link para criar uma nova senha. Veja também Spam e Promoções.");
+    } catch (caughtError: unknown) {
+      const code = (caughtError as { code?: string })?.code;
+      // Não revela se o e-mail existe ou não.
+      if (code === "auth/user-not-found") {
+        setSuccess("Se existir uma conta com este e-mail, enviamos um link para criar uma nova senha. Veja também Spam e Promoções.");
+      } else {
+        setError(getFirebaseErrorMessage(caughtError));
+      }
+    } finally {
+      setResettingPassword(false);
+    }
+  };
 
   const resetMessages = () => {
     setError("");
@@ -405,11 +458,32 @@ export default function AuthModal({
     }
   };
 
-  const isBusy = loading || resendingVerification;
+  const isBusy = loading || resendingVerification || resettingPassword;
 
   return (
-    <div className="fixed inset-0 z-[99999] flex items-center justify-center overflow-y-auto bg-black/85 px-3 py-4 backdrop-blur-sm sm:px-5 sm:py-6">
-      <div className="relative my-auto w-full max-w-md overflow-hidden rounded-3xl border border-amber-500/60 bg-[#FFFDF7] shadow-[0_0_50px_rgba(245,158,11,0.35)] sm:max-w-lg lg:max-w-xl">
+    <div
+      className="mc-modal-backdrop fixed inset-0 z-[99999] flex items-center justify-center overflow-y-auto bg-black/85 px-3 py-4 backdrop-blur-sm sm:px-5 sm:py-6"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && onDismiss && !isBusy) onDismiss();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-modal-title"
+        className="mc-modal relative my-auto w-full max-w-md overflow-hidden rounded-3xl border border-amber-500/60 bg-[#FFFDF7] shadow-[0_0_50px_rgba(245,158,11,0.35)] sm:max-w-lg lg:max-w-xl"
+      >
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            disabled={isBusy}
+            className="absolute right-3 top-3 z-10 rounded-full p-2 text-stone-500 transition hover:bg-black/10"
+            aria-label="Fechar e continuar sem entrar"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        )}
         <div className="pointer-events-none absolute inset-0">
           <div className="absolute -left-20 -top-20 h-52 w-52 rounded-full bg-amber-300/20 blur-3xl" />
           <div className="absolute -bottom-20 -right-20 h-52 w-52 rounded-full bg-stone-700/10 blur-3xl" />
@@ -431,13 +505,13 @@ export default function AuthModal({
               Manual Católico
             </p>
 
-            <h2 className="mt-2 font-serif text-2xl font-bold leading-tight text-stone-900 sm:text-3xl">
+            <h2 id="auth-modal-title" className="mt-2 font-serif text-2xl font-bold leading-tight text-stone-900 sm:text-3xl">
               A paz de Cristo, meu irmão!
             </h2>
 
             <p className="mt-2 max-w-md text-sm leading-relaxed text-stone-600 sm:text-base">
               {mode === "register"
-                ? "É uma alegria recebê-lo. Crie sua conta para iniciar sua caminhada conosco."
+                ? "É uma alegria recebê-lo. Crie sua conta grátis e ganhe créditos para conversar com o Irmão Teófilo."
                 : "Seja novamente bem-vindo. Entre para continuar sua caminhada de fé."}
             </p>
           </div>
@@ -593,6 +667,27 @@ export default function AuthModal({
               </div>
             </div>
 
+            {mode === "login" && (
+              <div className="-mt-1 text-right">
+                <button
+                  type="button"
+                  onClick={handleForgotPassword}
+                  disabled={isBusy}
+                  className="text-xs font-bold text-amber-800 underline underline-offset-4 disabled:opacity-60"
+                >
+                  {resettingPassword ? "Enviando link..." : "Esqueci minha senha"}
+                </button>
+              </div>
+            )}
+
+            {mode === "register" && (
+              <p className="text-[11px] leading-relaxed text-stone-600">
+                Ao criar a conta você concorda com os{" "}
+                <a href="/termos" target="_blank" rel="noopener" className="font-bold underline">Termos de Uso</a> e a{" "}
+                <a href="/privacidade" target="_blank" rel="noopener" className="font-bold underline">Política de Privacidade</a>.
+              </p>
+            )}
+
             {error && (
               <div
                 role="alert"
@@ -674,6 +769,19 @@ export default function AuthModal({
                 : "Criar minha conta"}
             </button>
           </div>
+
+          {onDismiss && (
+            <div className="mt-4 text-center">
+              <button
+                type="button"
+                onClick={onDismiss}
+                disabled={isBusy}
+                className="text-xs font-semibold text-stone-600 underline underline-offset-4 disabled:opacity-60"
+              >
+                Continuar sem entrar — liturgia, orações e artigos são livres
+              </button>
+            </div>
+          )}
 
           <div className="mt-6 border-t border-stone-200 pt-5 text-center">
             <p className="font-serif text-sm italic text-stone-600 sm:text-base">
