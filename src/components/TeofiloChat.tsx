@@ -231,6 +231,16 @@ const assistantMsg: Message = {
   id: crypto.randomUUID(),
   role: "assistant",
   content: data.content.trim(),
+  sources: Array.isArray(data?.sources)
+    ? data.sources
+        .filter(
+          (source: any) =>
+            typeof source?.url === "string" &&
+            /^https:\/\//i.test(source.url) &&
+            typeof source?.title === "string"
+        )
+        .slice(0, 6)
+    : undefined,
   timestamp: new Date().toLocaleTimeString("pt-BR", {
     hour: "2-digit",
     minute: "2-digit",
@@ -393,6 +403,24 @@ setMessages((previousMessages) => [
                   <div className="prose prose-stone prose-sm leading-relaxed whitespace-pre-wrap font-sans text-sm">
                     {msg.content}
                   </div>
+                  {msg.role === "assistant" && msg.sources && msg.sources.length > 0 && (
+                    <div className="mt-3 pt-2 border-t border-nature-border text-[11px] text-nature-secondary" id={`message-sources-${msg.id}`}>
+                      <span className="font-semibold">Fontes: </span>
+                      {msg.sources.map((source, index) => (
+                        <span key={source.url}>
+                          {index > 0 && " · "}
+                          <a
+                            href={source.url}
+                            target="_blank"
+                            rel="noopener noreferrer nofollow"
+                            className="underline hover:text-nature-primary"
+                          >
+                            {source.title}
+                          </a>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <span className="block text-[10px] mt-2 text-right opacity-60">
                     {msg.timestamp}
                   </span>

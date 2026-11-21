@@ -3,6 +3,8 @@ export interface Message {
   role: "user" | "assistant";
   content: string;
   timestamp: string;
+  /** Links consultados pela Pesquisa Google nesta resposta. */
+  sources?: { title: string; url: string }[];
 }
 
 export interface Saint {

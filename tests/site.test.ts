@@ -127,3 +127,38 @@ test("páginas legais, rodapé e aviso de cookies estão no app", () => {
   assert.match(terms, /não são reembolsáveis após o uso ou após 7 \(sete\) dias/);
   assert.match(terms, /art\. 49 do Código de Defesa do Consumidor/);
 });
+
+test("Irmão Teófilo: instrução mantém as regras antigas e manda pesquisar, com a data de Brasília", async () => {
+  const { TEOFILO_BASE_INSTRUCTION, buildTeofiloInstruction } = await import("../lib/teofilo");
+  for (const keep of ["Você é o Irmão Teófilo", "Nunca invente documentos", "procurar um sacerdote", "Fraternalmente, Irmão Teófilo", "tomismo vs. escotismo"]) {
+    assert.ok(TEOFILO_BASE_INSTRUCTION.includes(keep), keep);
+  }
+  assert.match(TEOFILO_BASE_INSTRUCTION, /Pesquise SEMPRE/);
+  assert.match(TEOFILO_BASE_INSTRUCTION, /padrinho/);
+  // 02:30 UTC de 22/11 ainda é sábado 21/11 em Brasília
+  const text = buildTeofiloInstruction(new Date("2026-11-22T02:30:00Z"));
+  assert.match(text, /sábado, 21 de novembro de 2026/);
+});
+
+test("Irmão Teófilo: fontes da pesquisa sem repetição, só https, no máximo 6", async () => {
+  const { extractSearchSources } = await import("../lib/teofilo");
+  const web = (uri: string, title?: string) => ({ web: { uri, title } });
+  const chunks = [web("https://a.com/1", "vaticannews.va"), web("https://a.com/1", "dup"), web("http://inseguro.com"), web("javascript:alert(1)"), web("https://www.cnbb.org.br/x")];
+  for (let i = 0; i < 10; i++) chunks.push(web(`https://b.com/${i}`, `b${i}`));
+  const sources = extractSearchSources({ candidates: [{ groundingMetadata: { groundingChunks: chunks } }] });
+  assert.equal(sources.length, 6);
+  assert.deepEqual(sources[0], { title: "vaticannews.va", url: "https://a.com/1" });
+  assert.deepEqual(sources[1], { title: "cnbb.org.br", url: "https://www.cnbb.org.br/x" });
+  assert.deepEqual(extractSearchSources({}), []);
+  assert.deepEqual(extractSearchSources(null), []);
+});
+
+test("Irmão Teófilo: servidor usa a nova instrução e devolve as fontes; tela mostra 'Fontes'", () => {
+  const server = fs.readFileSync(new URL("../server.ts", import.meta.url), "utf8");
+  assert.match(server, /systemInstruction: buildTeofiloInstruction\(\)/);
+  assert.match(server, /sources: extractSearchSources\(response\)/);
+  assert.doesNotMatch(server, /const SYSTEM_INSTRUCTION =/);
+  const chat = fs.readFileSync(new URL("../src/components/TeofiloChat.tsx", import.meta.url), "utf8");
+  assert.match(chat, /Fontes: /);
+  assert.match(chat, /rel="noopener noreferrer nofollow"/);
+});
