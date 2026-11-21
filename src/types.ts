@@ -16,6 +16,8 @@ export interface Saint {
   historia: string;
   reflexao: string;
   oracao: string;
+  /** De onde veio o santo do dia (calendário litúrgico oficial ou Martirológio). */
+  fonte?: { nome: string; celebracao?: string };
 }
 
 export interface Liturgy {

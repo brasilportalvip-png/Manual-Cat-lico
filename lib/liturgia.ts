@@ -51,3 +51,23 @@ export function normalizeOfficialLiturgy(raw: any, dateKey: string, sourceUrl: s
       fonte: { nome: "Liturgia Diária – CNBB", url: sourceUrl },
     };
 }
+
+/**
+ * Se a celebração litúrgica oficial do dia for de um santo, de Nossa Senhora
+ * ou de um mistério ligado a eles, devolve o nome (sem ", Memória" etc.).
+ * Dias comuns ("Sábado da 33ª Semana do Tempo Comum") devolvem null.
+ */
+export function saintFromLiturgyName(name: unknown): string | null {
+  const text = cleanText(typeof name === "string" ? name : "");
+  if (!text) return null;
+  const holy = /\b(S[ãa]o|Santo|Santa|Santos|Santas|Beato|Beata|Bem-aventurad[oa]|Nossa Senhora|Virgem Maria|M[áa]rtires|Ap[óo]stolos?|Arcanjos|Sagrad[oa] Fam[íi]lia)\b/i;
+  if (!holy.test(text)) return null;
+  return text.replace(/,?\s*(Mem[óo]ria(\s+facultativa)?|Festa|Solenidade)\s*$/i, "").trim() || null;
+}
+
+/** Datas aceitas para o Santo do Dia: de 1 ano atrás até 1 ano à frente (evita gasto com datas absurdas). */
+export function isSaintDateInRange(dateKey: string, todayKey: string = brazilDateKey()): boolean {
+  const toDay = (key: string) => Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8, 10))) / 86400000;
+  const diff = toDay(dateKey) - toDay(todayKey);
+  return Number.isFinite(diff) && Math.abs(diff) <= 366;
+}
