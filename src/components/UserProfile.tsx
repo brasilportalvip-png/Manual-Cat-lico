@@ -257,13 +257,13 @@ const startCheckout = async (plan: CheckoutPlan) => {
             </div>
 
        <div
-  className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
+  className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-4"
   id="credit-plans"
 >     
 
 
               {/* Free */}
-              <div className="border border-nature-border rounded-2xl p-5 text-center flex flex-col justify-between h-56 bg-nature-bg/30 dark:bg-stone-850/30">
+              <div className="border border-nature-border rounded-2xl p-5 text-center flex flex-col justify-between min-h-56 gap-3 bg-nature-bg/30 dark:bg-stone-850/30">
                 <div>
                   <span className="text-[9px] font-bold text-nature-muted uppercase">
                     Inicial
@@ -298,7 +298,7 @@ const startCheckout = async (plan: CheckoutPlan) => {
               </div>
 
               {/* Prata */}
-              <div className="border-2 border-amber-500/80 rounded-2xl p-5 hover:shadow-xs transition-all text-center flex flex-col justify-between h-56 bg-amber-50/20 dark:bg-amber-950/5 relative">
+              <div className="border-2 border-amber-500/80 rounded-2xl p-5 hover:shadow-xs transition-all text-center flex flex-col justify-between min-h-56 gap-3 bg-amber-50/20 dark:bg-amber-950/5 relative">
                 <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-amber-500 text-white text-[8px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
                   Recomendado
                 </span>
@@ -347,7 +347,7 @@ const startCheckout = async (plan: CheckoutPlan) => {
 
 
 {/* Ouro */}
-<div className="border border-nature-border rounded-2xl p-5 hover:border-nature-primary hover:shadow-xs transition-all text-center flex flex-col justify-between h-56 bg-nature-bg/30 dark:bg-stone-850/30">
+<div className="border border-nature-border rounded-2xl p-5 hover:border-nature-primary hover:shadow-xs transition-all text-center flex flex-col justify-between min-h-56 gap-3 bg-nature-bg/30 dark:bg-stone-850/30">
   <div>
     <span className="text-[9px] font-bold text-nature-muted uppercase">
       Plano
@@ -401,7 +401,7 @@ const startCheckout = async (plan: CheckoutPlan) => {
 
 
 {/* Diamante */}
-<div className="border border-nature-border rounded-2xl p-5 hover:border-nature-primary hover:shadow-xs transition-all text-center flex flex-col justify-between h-56 bg-nature-bg/30 dark:bg-stone-850/30">
+<div className="border border-nature-border rounded-2xl p-5 hover:border-nature-primary hover:shadow-xs transition-all text-center flex flex-col justify-between min-h-56 gap-3 bg-nature-bg/30 dark:bg-stone-850/30">
   <div>
     <span className="text-[9px] font-bold text-nature-muted uppercase">
       Plano

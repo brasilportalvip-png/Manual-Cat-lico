@@ -63,7 +63,7 @@ export default function HomeDashboard({
             A paz de Cristo, meus irmãos!
           </h2>
           <p className="text-sm md:text-base text-nature-secondary leading-relaxed max-w-lg">
-            Estude as Sagradas Escrituras, acompanhe a liturgia diária da Igreja e dialogue com o <strong>Irmão Teófilo</strong>, sua inteligência artificial para formação doutrinária.
+            Estude as Sagradas Escrituras, acompanhe a liturgia diária da Igreja e converse com o <strong>Irmão Teófilo</strong>, conselheiro de fé e doutrina, sempre pronto a orientar você no caminho de Cristo.
           </p>
           <div className="pt-4 flex flex-wrap gap-3">
             <button
@@ -359,7 +359,7 @@ export default function HomeDashboard({
             <Gift className="w-5 h-5 text-nature-primary" /> Ajude a manter o Manual Católico no ar!
           </h3>
           <p className="text-xs text-nature-secondary max-w-xl leading-relaxed">
-            Nossa plataforma é livre de anúncios comerciais e depende unicamente da caridade de benfeitores. Colabore com qualquer valor ou adquira ofertas para apoiar os custos do servidor e IA.
+            Nossa plataforma é livre de anúncios comerciais e depende unicamente da caridade de benfeitores. Colabore com qualquer valor ou adquira ofertas para apoiar os custos de manter o site no ar.
           </p>
         </div>
         <button
