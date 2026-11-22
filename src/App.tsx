@@ -1126,7 +1126,9 @@ const filteredBlogPosts = blogPosts.filter((post) => {
   
 return (
   <div
-    className={`min-h-screen flex ${
+    // Altura fixa da tela: quem rola é só o conteúdo (e o menu lateral), nunca a página
+    // inteira — senão o conteúdo subia e deixava uma faixa vazia embaixo.
+    className={`h-screen h-[100dvh] overflow-hidden flex ${
       isDarkMode
         ? "mc-dark bg-stone-950 text-stone-200"
         : "bg-nature-bg text-nature-text"
@@ -1239,7 +1241,7 @@ return (
 
 
 
-      <aside className={`w-80 border-r flex flex-col justify-between shrink-0 hidden md:flex ${isDarkMode ? "bg-stone-900 border-stone-800" : "bg-nature-sidebar border-nature-border"}`} id="app-sidebar">
+      <aside className={`w-80 h-full overflow-y-auto border-r flex flex-col justify-between shrink-0 hidden md:flex ${isDarkMode ? "bg-stone-900 border-stone-800" : "bg-nature-sidebar border-nature-border"}`} id="app-sidebar">
         <div className="p-6">
           
           
@@ -1340,7 +1342,7 @@ return (
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col h-screen overflow-hidden" id="main-content-wrapper">
+      <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden" id="main-content-wrapper">
         
         {/* Header / Status Bar */}
         <header className={`h-16 flex items-center justify-between px-6 border-b shrink-0 ${isDarkMode ? "bg-stone-900 border-stone-800" : "bg-white border-nature-border"}`} id="app-header">

@@ -367,7 +367,7 @@ setMessages((previousMessages) => [
   };
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-110px)] min-h-[520px] md:h-[calc(100vh-180px)] w-full bg-white rounded-2xl border border-nature-border shadow-sm overflow-hidden" id="chat-section">
+    <div className="flex flex-col h-[calc(100dvh-110px)] min-h-[460px] md:h-[calc(100dvh-140px)] w-full bg-white rounded-2xl border border-nature-border shadow-sm overflow-hidden" id="chat-section">
       {/* Chat Header */}
       <div className="flex justify-between items-center gap-2 px-4 sm:px-6 py-3 sm:py-4 bg-nature-sidebar border-b border-nature-border" id="chat-header">
         <div className="flex items-center gap-3">
@@ -484,12 +484,12 @@ setMessages((previousMessages) => [
             <img
   src="/images/irmao-teofilo-avatar.webp"
   alt="Irmão Teófilo"
-  className="w-28 h-28 rounded-full object-cover border-4 border-amber-500 shadow-xl mb-6"
+  className="w-20 h-20 [@media(min-height:820px)]:w-28 [@media(min-height:820px)]:h-28 rounded-full object-cover border-4 border-amber-500 shadow-xl mb-4 [@media(min-height:820px)]:mb-6"
 />
             <h3 className="font-serif text-2xl font-bold text-nature-heading mb-2">
               Salve Maria! Sou o Irmão Teófilo.
             </h3>
-            <p className="text-nature-secondary text-sm leading-relaxed mb-8">
+            <p className="text-nature-secondary text-sm leading-relaxed mb-5 [@media(min-height:820px)]:mb-8">
               Estou aqui para lhe auxiliar com estudo bíblico, dúvidas do Catecismo, história dos Santos e reflexão espiritual. O que gostaria de perguntar hoje?
             </p>
 
@@ -684,7 +684,7 @@ setMessages((previousMessages) => [
         maxLength={4000}
         placeholder="Escreva sua mensagem ao Irmão Teófilo..."
         disabled={isLoading}
-        className="min-w-0 flex-1 bg-transparent px-1 py-3 text-sm font-medium text-nature-text outline-none placeholder:text-amber-700/80 sm:text-base md:text-lg"
+        className="min-w-0 flex-1 bg-transparent px-1 py-3 text-sm font-medium text-nature-text outline-none placeholder:text-amber-700/80 sm:text-base md:text-lg [@media(max-height:760px)]:py-2"
         id="chat-input-field"
       />
     </div>
@@ -692,7 +692,7 @@ setMessages((previousMessages) => [
     <button
       type="submit"
       disabled={isLoading || !input.trim()}
-      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-yellow-300 bg-linear-to-r from-amber-500 via-yellow-400 to-amber-600 px-5 py-3 font-bold text-stone-950 shadow-[0_0_18px_rgba(245,158,11,0.55)] transition-all duration-300 hover:scale-[1.02] hover:shadow-[0_0_25px_rgba(250,204,21,0.75)] active:scale-95 disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none sm:w-auto md:min-h-14 md:px-7 md:text-base"
+      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-yellow-300 bg-linear-to-r from-amber-500 via-yellow-400 to-amber-600 px-5 py-3 font-bold text-stone-950 shadow-[0_0_18px_rgba(245,158,11,0.55)] transition-all duration-300 hover:scale-[1.02] hover:shadow-[0_0_25px_rgba(250,204,21,0.75)] active:scale-95 disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none sm:w-auto md:min-h-14 md:px-7 md:text-base [@media(max-height:760px)]:min-h-10 [@media(max-height:760px)]:py-2"
       title="Enviar mensagem ao Irmão Teófilo"
       id="chat-send-btn"
     >
@@ -701,7 +701,7 @@ setMessages((previousMessages) => [
     </button>
   </div>
 
-  <div className="relative mt-2 flex items-center justify-between gap-3 px-1">
+  <div className="relative mt-2 flex items-center justify-between gap-3 px-1 [@media(max-height:700px)]:hidden">
     <p className="text-[10px] font-bold uppercase tracking-widest text-amber-800 sm:text-xs">
       Faça sua pergunta ao Irmão Teófilo
     </p>
