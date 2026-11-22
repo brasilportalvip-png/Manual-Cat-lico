@@ -461,3 +461,11 @@ test("Painel: sem dados falsos (gráfico, estado, logs, preços) e rejeição pe
   assert.doesNotMatch(home, /BLOG_POSTS/, "início mostra artigos reais");
   assert.doesNotMatch(home, /livre de anúncios/);
 });
+
+test("Tela: a página inteira nunca rola (sem faixa vazia embaixo); só o conteúdo e o menu rolam", () => {
+  const app = fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /className=\{`h-screen h-\[100dvh\] overflow-hidden flex \$\{/);
+  assert.match(app, /<aside className=\{`w-80 h-full overflow-y-auto/);
+  assert.match(app, /id="main-content-wrapper"/);
+  assert.doesNotMatch(app, /className=\{`min-h-screen flex \$\{/);
+});
