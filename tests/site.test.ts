@@ -484,3 +484,16 @@ test("Duplicados: artigos diferentes sobre o mesmo assunto NÃO são arquivados"
   assert.equal(groups[0].keep.id, "1");
   assert.deepEqual(groups[0].duplicates.map((d: any) => d.id), ["3"], "só a republicação com data no endereço");
 });
+
+test("Google Play: página pública de exclusão de conta em /excluir-conta", () => {
+  const html = fs.readFileSync("public/excluir-conta.html", "utf8");
+  assert.match(html, /Manual Católico Irmão Teófilo/);
+  assert.match(html, /Excluir sua conta/);
+  assert.match(html, /Perfil/);
+  assert.match(html, /mailto:brasilportalvip@gmail\.com\?subject=/);
+  assert.match(html, /O que é apagado/);
+  assert.match(html, /O que fica guardado e por quanto tempo/);
+  const srv = fs.readFileSync("server.ts", "utf8");
+  const catchAll = srv.indexOf('app.get("*"');
+  assert.ok(catchAll > 0 && srv.indexOf('=== "/excluir-conta"', catchAll) > catchAll, "o servidor entrega a página em /excluir-conta");
+});

@@ -59,6 +59,7 @@ export function SiteFooter({ isDarkMode, onNavigate }: { isDarkMode: boolean; on
         {link("termos", "Termos de Uso", "/termos")}
         {link("cookies", "Cookies", "/cookies")}
         {link("contato", "Contato", "/contato")}
+        <a href="/excluir-conta" className="hover:underline mx-2 whitespace-nowrap">Excluir conta</a>
         {link("blog", "Artigos", "/blog")}
         {link("oracoes", "Orações", "/oracoes")}
         {link("liturgia", "Liturgia", "/liturgia")}
