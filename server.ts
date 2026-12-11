@@ -5950,10 +5950,14 @@ app.get("*", async (req, res, next) => {
   }
 
   // Página pública de exclusão de conta (Google Play → Segurança dos dados): HTML simples, sem login.
-  if (req.path.replace(/\/+$/, "") === "/excluir-conta") {
-    const pronto = path.join(process.cwd(), "dist", "excluir-conta.html");
+  // Páginas simples para o Google Play (abrem sem depender do app): exclusão de conta e privacidade.
+  const paginaSimples = ({ "/excluir-conta": "excluir-conta.html", "/politica-de-privacidade": "politica-de-privacidade.html" } as Record<string, string>)[
+    req.path.replace(/\/+$/, "")
+  ];
+  if (paginaSimples) {
+    const pronto = path.join(process.cwd(), "dist", paginaSimples);
     res.set("Cache-Control", "public, max-age=0, s-maxage=300");
-    res.sendFile(fs.existsSync(pronto) ? pronto : path.join(process.cwd(), "public", "excluir-conta.html"));
+    res.sendFile(fs.existsSync(pronto) ? pronto : path.join(process.cwd(), "public", paginaSimples));
     return;
   }
 

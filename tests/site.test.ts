@@ -495,5 +495,17 @@ test("Google Play: página pública de exclusão de conta em /excluir-conta", ()
   assert.match(html, /O que fica guardado e por quanto tempo/);
   const srv = fs.readFileSync("server.ts", "utf8");
   const catchAll = srv.indexOf('app.get("*"');
-  assert.ok(catchAll > 0 && srv.indexOf('=== "/excluir-conta"', catchAll) > catchAll, "o servidor entrega a página em /excluir-conta");
+  assert.ok(catchAll > 0 && srv.indexOf('"/excluir-conta": "excluir-conta.html"', catchAll) > catchAll, "o servidor entrega a página em /excluir-conta");
+});
+
+test("Google Play: Política de Privacidade em página simples em /politica-de-privacidade", () => {
+  const html = fs.readFileSync("public/politica-de-privacidade.html", "utf8");
+  assert.match(html, /Política de Privacidade/);
+  assert.match(html, /Manual Católico Irmão Teófilo/);
+  assert.match(html, /Dados que coletamos/);
+  assert.match(html, /href="\/excluir-conta"/);
+  assert.doesNotMatch(html, /className|\{SITE_/);
+  const srv = fs.readFileSync("server.ts", "utf8");
+  const catchAll = srv.indexOf('app.get("*"');
+  assert.ok(srv.indexOf('"/politica-de-privacidade": "politica-de-privacidade.html"', catchAll) > catchAll);
 });
