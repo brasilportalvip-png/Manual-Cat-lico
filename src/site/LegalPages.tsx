@@ -47,7 +47,7 @@ export function PrivacyPage({ isDarkMode }: { isDarkMode: boolean }) {
       <p>Enquanto sua conta estiver ativa. Registros de pagamento são mantidos pelo prazo exigido pela legislação fiscal. Registros de acesso, pelo prazo do Marco Civil da Internet (6 meses).</p>
       <h2>5. Seus direitos</h2>
       <p>Você pode pedir a qualquer momento: confirmação e acesso aos seus dados, correção, exclusão da conta e dos dados, portabilidade, informações sobre compartilhamento e revogação do consentimento. Envie o pedido para <Mail />. Respondemos em até 15 dias.</p>
-      <p>Você também pode <strong>excluir sua conta sozinho</strong>, a qualquer momento, em <a className="underline" href="/perfil">Perfil</a> → “Excluir minha conta”. A exclusão apaga o perfil, o saldo de créditos e o histórico; as conversas com o Irmão Teófilo ficam guardadas apenas no seu próprio aparelho e podem ser apagadas no chat.</p>
+      <p>Você também pode <strong>excluir sua conta sozinho</strong>, a qualquer momento, em <a className="underline" href="/perfil">Perfil</a> → “Excluir minha conta”, ou seguir os passos da página <a className="underline" href="/excluir-conta">Excluir conta</a> (inclusive sem o aplicativo). A exclusão apaga o perfil, o saldo de créditos e o histórico; as conversas com o Irmão Teófilo ficam guardadas apenas no seu próprio aparelho e podem ser apagadas no chat.</p>
       <h2>6. Segurança</h2>
       <p>Usamos conexão criptografada (HTTPS), controle de acesso por login, limites contra abusos e validação de pagamentos diretamente no Mercado Pago. Nenhum sistema é 100% invulnerável; se houver incidente relevante, avisaremos os afetados.</p>
       <h2>7. Crianças e adolescentes</h2>
